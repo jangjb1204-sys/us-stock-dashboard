@@ -852,3 +852,125 @@ def daily_view(daily: pd.DataFrame) -> DailyView:
         momentum=momentum, mom_up=sum(1 for pct in known if pct > 0), mom_total=len(known),
         vol=vol, vol_normal=vol_normal,
     )
+
+
+# ── Business-cycle backdrop: US ISM PMI / Korea leading indicator (reference) ──
+# Not part of the rule. Checked 2005~2026 (next-day trades, costs): adding PMI to
+# the month-end rule (avoid when < 50, contrarian when < 50, cut when falling) did
+# not improve KOSPI or KOSDAQ, because KOSPI tends to move 1-3 months before PMI.
+# Updates: ISM publishes the PMI on the first business day of each month; its press
+# release titles ("Manufacturing PMI® at 55.5%; October 2026 ...") are listed on
+# PR Newswire. Those titles are read daily and merged over the copy in the repo.
+ISM_RELEASES_URL = "https://www.prnewswire.com/news/institute-for-supply-management/"
+# OECD composite leading indicator for Korea (amplitude adjusted, 100 = long-run trend), FRED.
+FRED_CSV_URL = "https://fred.stlouisfed.org/graph/fredgraph.csv?id={}"
+KOREA_CLI_ID = "KORLOLITOAASTSAM"
+PMI_MAX_LAG = 6
+_MONTHS = ("january", "february", "march", "april", "may", "june", "july", "august",
+           "september", "october", "november", "december")
+
+
+def parse_ism_releases(html: str) -> pd.Series:
+    """Month -> manufacturing PMI from ISM press-release links/titles."""
+    found = {}
+    for whole, frac, month, year in re.findall(
+            r"manufacturing-pmi-at-(\d{2})-(\d)-(" + "|".join(_MONTHS) + r")-(\d{4})", html.lower()):
+        found[pd.Period(f"{year}-{_MONTHS.index(month) + 1:02d}", "M")] = float(f"{whole}.{frac}")
+    return pd.Series(found, dtype="float64").sort_index()
+
+
+def parse_fred_csv(text: str) -> pd.Series:
+    """Month -> value from a FRED graph CSV (observation_date,<id>) or the bundled copy (month,value)."""
+    frame = pd.read_csv(pd.io.common.StringIO(text))
+    values = pd.to_numeric(frame.iloc[:, 1], errors="coerce").to_numpy()
+    months = pd.PeriodIndex(frame.iloc[:, 0].astype(str).str[:7], freq="M")
+    series = pd.Series(values, index=months).dropna()
+    return series[~series.index.duplicated(keep="last")].sort_index()
+
+
+def parse_pmi_csv(text: str) -> pd.Series:
+    """Month -> PMI from either the bundled file (month,pmi) or the source (Date,PMI,...)."""
+    frame = pd.read_csv(pd.io.common.StringIO(text))
+    month_col = "month" if "month" in frame.columns else "Date"
+    value_col = "pmi" if "pmi" in frame.columns else "PMI"
+    frame = frame[[month_col, value_col]].dropna()
+    months = pd.PeriodIndex(frame[month_col].astype(str).str[:7], freq="M")
+    series = pd.Series(pd.to_numeric(frame[value_col], errors="coerce").to_numpy(), index=months).dropna()
+    return series[~series.index.duplicated(keep="last")].sort_index()
+
+
+def merge_pmi(primary: pd.Series | None, fallback: pd.Series) -> pd.Series:
+    """Source values win; months only in the bundled copy are kept."""
+    if primary is None or primary.empty:
+        return fallback.sort_index()
+    return primary.combine_first(fallback).sort_index()
+
+
+def index_vs_pmi(daily: pd.DataFrame, pmi: pd.Series, start: str = "2005-01") -> pd.DataFrame:
+    """Month, index 1-year change (%) at month-end, PMI of that month (NaN until released)."""
+    data = daily[["Date", "Close"]].copy()
+    data["Month"] = data["Date"].dt.to_period("M")
+    month_end = data.groupby("Month")["Close"].last()
+    yoy = (month_end / month_end.shift(12) - 1) * 100
+    frame = pd.DataFrame({"yoy": yoy, "pmi": pmi.reindex(yoy.index)})
+    frame = frame[frame.index >= pd.Period(start, "M")].dropna(subset=["yoy"])
+    return frame.rename_axis("Month").reset_index()
+
+
+def lead_lag(frame: pd.DataFrame, max_lag: int = PMI_MAX_LAG) -> tuple[int, float] | None:
+    """(lag, correlation) where the index's 1-year change lines up best with PMI
+    `lag` months later. lag > 0 means the index moved first."""
+    both = frame.dropna(subset=["yoy", "pmi"]).set_index("Month")
+    if len(both) < 36:
+        return None
+    best = None
+    for lag in range(-max_lag, max_lag + 1):
+        later = both["pmi"].reindex(both.index + lag).to_numpy()
+        corr = pd.Series(both["yoy"].to_numpy()).corr(pd.Series(later))
+        if pd.notna(corr) and (best is None or corr > best[1]):
+            best = (lag, float(corr))
+    return best
+
+
+
+# ── Volatility warning (the one daily reading with evidence on KOSPI) ──────────
+# Checked on KOSPI 2004~2026: days when the last 20 days swung 2x+ the usual were
+# followed by a 10%+ further fall within 3 months 45% of the time (any day: 20%).
+# Trend (105/210-day lines) and multi-horizon returns showed little difference
+# (24% / 22%), so they are not shown. Reference only; the weight is unchanged.
+RISK_DAYS = 63              # ~3 months
+RISK_DROP = -0.10           # "fell 10%+ further" = lowest close in the window <= -10%
+RISK_HIGH = 2.0             # "very large" = 2x the usual swing
+
+
+def swing_ratio(daily: pd.DataFrame) -> pd.Series:
+    """Last-20-day volatility / usual (median 1-year volatility up to that day; no look-ahead)."""
+    rets = daily["Close"].astype("float64").reset_index(drop=True).pct_change()
+    yearly = rets.rolling(VOL_NORMAL_DAYS, min_periods=VOL_NORMAL_DAYS).std()
+    usual = yearly.expanding(min_periods=1).median().where(yearly.notna())
+    return rets.rolling(VOL_DAYS, min_periods=VOL_DAYS).std() / usual
+
+
+def swing_risk(daily: pd.DataFrame) -> dict | None:
+    """Today's swing ratio and what followed past 2x+ days in this same series."""
+    close = daily["Close"].astype("float64").reset_index(drop=True)
+    ratio = swing_ratio(daily)
+    if ratio.notna().sum() < 500 or pd.isna(ratio.iloc[-1]):
+        return None
+    n = RISK_DAYS
+    fwd = close.shift(-n) / close - 1
+    worst = close[::-1].rolling(n, min_periods=n).min()[::-1].shift(-1) / close - 1
+    done = pd.DataFrame({"r": ratio, "fwd": fwd, "worst": worst}).dropna()
+    hot = done[done["r"] >= RISK_HIGH]
+    day_now = float(close.pct_change().iloc[-VOL_DAYS:].abs().mean() * 100)
+    return {
+        "ratio": float(ratio.iloc[-1]),
+        "day_now": day_now,                                    # average daily move, last 20 days (%)
+        "day_usual": day_now / float(ratio.iloc[-1]),          # the same scaled to the usual swing
+        "hot_days": int(len(hot)),
+        "hot_drop": float((hot["worst"] <= RISK_DROP).mean() * 100) if len(hot) else None,
+        "hot_avg": float(hot["fwd"].mean() * 100) if len(hot) else None,
+        "base_drop": float((done["worst"] <= RISK_DROP).mean() * 100),
+        "start": pd.Timestamp(daily["Date"].iloc[0]),
+        "series": pd.DataFrame({"Date": daily["Date"].reset_index(drop=True), "ratio": ratio}),
+    }

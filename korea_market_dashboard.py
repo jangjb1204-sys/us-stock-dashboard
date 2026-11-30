@@ -27,6 +27,18 @@ CACHE_TTL_SECONDS = 60 * 60 * 3
 STOCK_COST = 0.003   # stocks pay the sell tax on top of commission; ETFs and indexes use engine.TRADE_COST
 LISTING_PATH = Path(__file__).resolve().parent / "korea_stock_list.csv"
 ETF_LIST_PATH = Path(__file__).resolve().parent / "korea_etf_list.csv"
+PMI_PATH = Path(__file__).resolve().parent / "ism_pmi.csv"     # bundled copies; the sources are read daily on top
+CLI_PATH = Path(__file__).resolve().parent / "korea_cli.csv"
+PMI_COLOR = "#E0A43A"
+RISK_COLOR = "#E0656A"
+MACRO = {
+    "pmi": {"name": "미국 제조업 PMI", "mid": 50.0, "ticks": [40, 45, 50, 55, 60],
+            "read": "50 위 = 미국 제조업 확장, 아래 = 위축",
+            "source": "ISM Report On Business (매달 첫 영업일 발표, 보도자료에서 자동 수집)"},
+    "cli": {"name": "한국 경기선행지수", "mid": 100.0, "ticks": [96, 98, 100, 102, 104],
+            "read": "100 위 = 한국 경기 평균 이상, 아래 = 평균 이하 (OECD 경기선행지수)",
+            "source": "OECD 경기선행지수 · 미국 연준 FRED (매달 자동 갱신)"},
+}
 
 # Allocation levels as greys (Tesla-style monochrome): brighter = more stock.
 SIGNAL_COLOR = {"green": ui.LEVEL_FULL, "yellow": ui.LEVEL_HALF, "red": ui.LEVEL_NONE}
@@ -38,7 +50,11 @@ CLOSE_COLOR, MA5_COLOR, MA10_COLOR = ui.TEXT, "#4C8DF0", "#BA852B"
 # Month-end threshold lines: solid, told apart by color (validated with the
 # two averages; the averages are dotted, which is the secondary cue).
 LINE_FULL, LINE_NONE = "#46A36A", "#B862B0"
-RANGE_YEARS = {"1Y": 1, "2Y": 2, "5Y": 5, "10Y": 10}
+RANGE_YEARS = {"3M": 0.25, "6M": 0.5, "1Y": 1, "2Y": 2, "5Y": 5, "10Y": 10}
+DAILY_CHART_MAX_YEARS = 1          # up to 1Y: daily closes with the weight as background; longer: month-end chart
+UP_COLOR, DOWN_COLOR = "#6EA8FF", "#FF5A5F"    # same as the stock list (blue up, red down)
+RISK_RANGES = {"3M": 3, "6M": 6, "1Y": 12, "5Y": 60, "전체": None}      # months
+MACRO_RANGES = {"2Y": 24, "5Y": 60, "10Y": 120, "전체": None}
 PLOT_CONFIG = {"displayModeBar": False, "responsive": True, "scrollZoom": False, "doubleClick": False}
 
 # Page-only pieces; everything else comes from ui_theme.BASE_CSS.
@@ -81,6 +97,8 @@ div[data-testid="stColumn"]:has([class*="st-key-kr_card_"]):hover .kr-panel:not(
 .kr-bt b {{ color:{ui.TEXT}; font-weight:600; }}
 .kr-bt .sep {{ margin:0 8px; color:rgba(255,255,255,.22); }}
 .st-key-kr_range div[role="radiogroup"] {{ margin-left:auto; }}
+[class*="st-key-kr_rr_"] div[role="radiogroup"], [class*="st-key-kr_mr_"] div[role="radiogroup"] {{ margin-left:auto; }}
+[class*="st-key-kr_rr_"] label[data-testid="stRadioOption"], [class*="st-key-kr_mr_"] label[data-testid="stRadioOption"] {{ min-height:28px!important; height:28px!important; padding:0 9px!important; }}
 .st-key-kr_range label[data-testid="stRadioOption"] {{ min-height:30px!important; height:30px!important; padding:0 10px!important; }}
 .kr-section {{ margin:2.6rem 0 .6rem; color:{ui.TEXT}; font-size:1.05rem; font-weight:650; }}
 .kr-zone-foot b {{ color:{ui.TEXT}; font-weight:600; }}
@@ -90,6 +108,36 @@ div[data-testid="stColumn"]:has([class*="st-key-kr_card_"]):hover .kr-panel:not(
 .kr-drow .k {{ color:{ui.MUTED}; white-space:nowrap; }}
 .kr-drow .v {{ text-align:right; color:rgba(255,255,255,.72); font-variant-numeric:tabular-nums; }}
 .kr-drow .v b {{ color:{ui.TEXT}; font-weight:600; }}
+.kr-step {{ display:flex; justify-content:space-between; align-items:baseline; gap:10px; margin:2.1rem 0 .65rem; }}
+.kr-step h3 {{ margin:0; padding:0; color:{ui.TEXT}; font-size:1.02rem; font-weight:680; }}
+.kr-step h3 i {{ display:inline-block; width:21px; height:21px; margin-right:7px; border-radius:50%; background:rgba(255,255,255,.1);
+    color:rgba(255,255,255,.8); font-style:normal; font-size:.72rem; line-height:21px; text-align:center; vertical-align:1px; }}
+.kr-step span {{ color:{ui.MUTED}; font-size:.75rem; white-space:nowrap; }}
+.kr-step:first-child {{ margin-top:.4rem; }}
+.kr-wcard {{ border:1px solid rgba(255,255,255,.08); border-radius:14px; padding:12px 13px 11px; background:rgba(255,255,255,.025); transition:border-color .15s ease; }}
+.kr-wcard.sel {{ border-color:rgba(242,245,248,.6); background:rgba(255,255,255,.05); }}
+.kr-wcard .n {{ display:flex; justify-content:space-between; color:{ui.MUTED}; font-size:.78rem; font-weight:600; }}
+.kr-wcard .w {{ margin:.3rem 0 .15rem; font-size:34px; font-weight:720; letter-spacing:-.02em; line-height:1.05; font-variant-numeric:tabular-nums; color:{ui.TEXT}; }}
+.kr-wcard .w small {{ margin-left:5px; font-size:.78rem; font-weight:500; letter-spacing:0; color:rgba(255,255,255,.5); }}
+.kr-wcard .g {{ color:rgba(255,255,255,.66); font-size:.78rem; line-height:1.45; font-variant-numeric:tabular-nums; }}
+.kr-wcard .g b {{ color:{ui.TEXT}; font-weight:640; }}
+div[data-testid="stHorizontalBlock"]:has([class*="st-key-kr_card_"]) {{ flex-wrap:nowrap!important; gap:8px!important; }}
+div[data-testid="stHorizontalBlock"]:has([class*="st-key-kr_card_"]) > div[data-testid="stColumn"] {{ width:50%!important; flex:1 1 0!important; min-width:0!important; }}
+.kr-risk {{ margin:.55rem 0 0; padding:9px 12px; border-radius:10px; font-size:.82rem; line-height:1.5; color:rgba(255,255,255,.72); background:rgba(255,255,255,.04); }}
+.kr-risk.hot {{ color:#F4B3B5; background:rgba(255,90,95,.1); }}
+.kr-risk b {{ color:{ui.TEXT}; }}
+.kr-tm {{ display:flex; flex-wrap:wrap; gap:3px; }}
+.kr-tm > div {{ min-height:62px; min-width:0; border-radius:7px; padding:6px 7px; display:flex; flex-direction:column; justify-content:space-between; overflow:hidden; }}
+.kr-tm b {{ font-size:.8rem; font-weight:700; color:#fff; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }}
+.kr-tm s {{ text-decoration:none; font-size:.68rem; color:rgba(255,255,255,.78); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }}
+.kr-tm em {{ font-style:normal; font-size:.78rem; font-weight:700; color:#fff; font-variant-numeric:tabular-nums; }}
+.kr-jump > div {{ display:grid; grid-template-columns:5.2rem minmax(0,1fr) auto; align-items:center; gap:8px; padding:.55rem 0; border-bottom:1px solid {ui.LINE}; font-size:.88rem; }}
+.kr-jump .r {{ color:{ui.MUTED}; font-size:.76rem; white-space:nowrap; font-variant-numeric:tabular-nums; }}
+.kr-jump .r b {{ color:{ui.TEXT}; font-size:.84rem; }}
+.kr-jump .nm {{ min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; color:{ui.TEXT}; }}
+.kr-jump .nm small {{ display:block; color:{ui.MUTED}; font-size:.7rem; overflow:hidden; text-overflow:ellipsis; }}
+.kr-jump .p {{ font-weight:650; font-variant-numeric:tabular-nums; text-align:right; }}
+.kr-more [data-testid="stExpander"] details {{ border-radius:10px; }}
 @media (max-width:640px) {{ .kr-panels {{ grid-template-columns:1fr; }} .kr-panel .weight {{ font-size:40px; }}
     .kr-drow {{ flex-direction:column; gap:3px; }} .kr-drow .v {{ text-align:left; }} }}
 </style>
@@ -164,6 +212,31 @@ def load_backtests(symbol: str, start_year: int, day_key: str, gate_key: str | N
     }
 
 
+@st.cache_data(show_spinner=False, ttl=60 * 60 * 24)
+def load_macro(kind: str, day_key: str) -> tuple[pd.Series, bool]:
+    """Monthly backdrop series as (series, fetched_today). The live source is
+    merged over the copy shipped in the repo; the copy alone is used when the
+    source can't be reached."""
+    if kind == "pmi":
+        bundled = engine.parse_pmi_csv(PMI_PATH.read_text(encoding="utf-8"))
+        url, parse = engine.ISM_RELEASES_URL, engine.parse_ism_releases
+        headers = {"User-Agent": "Mozilla/5.0 (30s-tech-j)"}
+    else:
+        bundled = engine.parse_fred_csv(CLI_PATH.read_text(encoding="utf-8"))
+        url, parse = engine.FRED_CSV_URL.format(engine.KOREA_CLI_ID), engine.parse_fred_csv
+        headers = None          # FRED stalls on custom/browser user agents; the library default works
+    try:
+        resp = requests.get(url, headers=headers, timeout=12)
+        resp.raise_for_status()
+        resp.encoding = "utf-8"
+        live = parse(resp.text)
+        if live.empty:
+            return bundled, False
+        return engine.merge_pmi(live, bundled), True
+    except Exception:
+        return bundled, False
+
+
 kr_list_component = components.declare_component(
     "kr_list", path=str(Path(__file__).resolve().parent / "kr_list_component"))
 SCAN_BASE = os.environ.get("KR_SCAN_BASE") or "https://raw.githubusercontent.com/jangjb1204-sys/us-stock-dashboard/kr-scans/"
@@ -182,6 +255,38 @@ def load_top100(kind: str = "stock") -> pd.DataFrame:
         return pd.read_csv(StringIO(resp.text), dtype={"code": str})
     except Exception:
         return pd.DataFrame()
+
+
+@st.cache_data(show_spinner=False, ttl=60 * 60 * 6)
+def load_prev_top100(day: str) -> pd.DataFrame:
+    """The scan from the trading day before `day` (YYYY-MM-DD), for rank changes.
+    Dated files are kept in the kr-scans branch; walk back over weekends/holidays."""
+    when = pd.Timestamp(day)
+    for back in range(1, 8):
+        d = when - pd.Timedelta(days=back)
+        if d.weekday() >= 5:
+            continue
+        try:
+            resp = requests.get(f"{SCAN_BASE}kr_top100_{d:%Y%m%d}.csv",
+                                headers={"User-Agent": "30s-tech-j-streamlit"}, timeout=12)
+            if resp.status_code != 200:
+                continue
+            resp.encoding = "utf-8"
+            return pd.read_csv(StringIO(resp.text), dtype={"code": str})
+        except Exception:
+            continue
+    return pd.DataFrame()
+
+
+@st.cache_data(show_spinner=False, ttl=CACHE_TTL_SECONDS)
+def load_risk(key: str, day_key: str) -> dict | None:
+    try:
+        risk = engine.swing_risk(load_daily(key, day_key))
+    except Exception:
+        return None
+    if risk:
+        risk = {k: v for k, v in risk.items() if k != "series"}
+    return risk
 
 
 # ── Formatting helpers ─────────────────────────────────────────────────────────
@@ -354,6 +459,55 @@ def build_combined_chart(monthly: pd.DataFrame, daily: pd.DataFrame, status: eng
     return fig
 
 
+def build_price_chart(monthly: pd.DataFrame, daily: pd.DataFrame, status: engine.IndexStatus,
+                      months: int = 6, digits: int = 2) -> go.Figure:
+    """Phone chart for short ranges: daily closes, each month's stock weight as
+    the background, month-end closes as dots (the only points the rule judges),
+    this month's two lines with their prices, and today's close."""
+    start = status.last_date - pd.DateOffset(months=months)
+    data = daily[daily["Date"] >= start]
+    yfmt = f"%{{y:,.{digits}f}}"
+    fig = go.Figure()
+    cur = status.last_date.to_period("M")
+    month_end = (status.last_date + pd.offsets.MonthEnd(0)).normalize()
+    for row in monthly.itertuples():
+        applies = row.Month + 1                      # decided at this month-end, held next month
+        if applies > cur or applies.to_timestamp(how="end") < start:
+            continue
+        a = max(applies.to_timestamp(how="start"), start)
+        b = min(applies.to_timestamp(how="end").normalize(), month_end)
+        fig.add_vrect(x0=a, x1=b, fillcolor=SIGNAL_COLOR[row.Signal], opacity=0.16, line_width=0, layer="below")
+        if (b - a).days < 14 * months / 6:          # too narrow to label without overlapping its neighbour
+            continue
+        fig.add_annotation(x=a + (b - a) / 2, y=1, yref="paper", yanchor="top", showarrow=False,
+                           text=weight_text(engine.SIGNAL_WEIGHT[row.Signal]),
+                           font={"size": 10, "color": "rgba(255,255,255,0.62)"})
+    fig.add_trace(go.Scatter(x=data["Date"], y=data["Close"], mode="lines", line={"color": CLOSE_COLOR, "width": 1.6},
+                             hovertemplate="%{x|%m/%d} " + yfmt + "<extra></extra>", showlegend=False))
+    ends = monthly[pd.to_datetime(monthly["Date"]) >= start]
+    fig.add_trace(go.Scatter(x=ends["Date"], y=ends["Close"], mode="markers",
+                             marker={"size": 7, "color": CLOSE_COLOR, "line": {"width": 2, "color": ui.PLOT_BG}},
+                             hovertemplate="월말 종가 %{x|%m/%d} " + yfmt + "<extra></extra>", showlegend=False))
+    seg0 = cur.to_timestamp(how="start")
+    for level, color, name in ((status.green_above, LINE_FULL, "100%"), (status.red_below, LINE_NONE, "50%")):
+        fig.add_trace(go.Scatter(x=[seg0, month_end], y=[level, level], mode="lines", line={"color": color, "width": 2},
+                                 hovertemplate=f"이달 말 {name} 선 {level:,.{digits}f}<extra></extra>", showlegend=False))
+        fig.add_annotation(x=month_end, y=level, xanchor="right", yanchor="bottom", yshift=1, showarrow=False,
+                           text=f"{name} 선 {level:,.0f}", font={"size": 10, "color": color},
+                           bgcolor="rgba(5,7,11,0.75)", borderpad=1)
+    fig.add_trace(go.Scatter(x=[status.last_date], y=[status.last_close], mode="markers",
+                             marker={"size": 10, "color": PMI_COLOR, "line": {"width": 2, "color": ui.PLOT_BG}},
+                             hovertemplate="오늘 " + yfmt + "<extra></extra>", showlegend=False))
+    _style(fig, 290)
+    fig.update_layout(margin={"l": 4, "r": 4, "t": 22, "b": 22}, showlegend=False)
+    fig.update_xaxes(showgrid=False, tickformat="%-m월", dtick="M1" if months <= 6 else "M2",
+                     range=[start, month_end + pd.Timedelta(days=2)])
+    lo = min(float(data["Close"].min()), status.red_below, status.green_above)
+    hi = max(float(data["Close"].max()), status.red_below, status.green_above)
+    fig.update_yaxes(side="right", tickformat=",.0f", nticks=5, range=[lo * 0.97, hi * 1.04])
+    return fig
+
+
 def signal_key_html() -> str:
     """One-line key for the signal ribbon, as page text so it wraps on phones."""
     swatch = lambda sig: (f"<span style='display:inline-block;width:10px;height:10px;border-radius:2px;"
@@ -383,6 +537,114 @@ def index_panel(status: engine.IndexStatus, tag: str | None = None, selected: bo
         <div class="meta">{meta}</div>
       </div>
     """
+
+
+def step_head(num: int | None, title: str, note: str = "") -> str:
+    badge = f"<i>{num}</i>" if num else ""
+    return f"<div class='kr-step'><h3>{badge}{escape(title)}</h3><span>{note}</span></div>"
+
+
+def next_step_text(status: engine.IndexStatus) -> str:
+    """How far today's close is from the line that would change the month-end weight."""
+    close, red, green = status.last_close, status.red_below, status.green_above
+    up = lambda line: fmt_pct((line / close - 1) * 100)
+    if close < red:
+        return f"50%까지 <b>{up(red)}</b>"
+    if close < green:
+        return f"100%까지 <b>{up(green)}</b> · 0%까지 {up(red)}"
+    return f"50%로 내려가는 선까지 <b>{up(green)}</b>"
+
+
+def weather_card(status: engine.IndexStatus, selected: bool) -> str:
+    nxt = month_label(status.confirmed_month + 1)
+    live = month_label(status.last_date.to_period("M") + 1)
+    heat = " · <b>과열</b>" if status.overlay_active else ""
+    proj = ""
+    if not status.just_confirmed:
+        proj = f"{live} 예상 {weight_text(engine.SIGNAL_WEIGHT[status.live_signal])} · "
+    return (f"<div class='kr-wcard{' sel' if selected else ''}'>"
+            f"<div class='n'><span>{escape(status.label)}</span><span>{nxt} 비중</span></div>"
+            f"<div class='w'>{weight_text(status.final_weight)}<small>{'현금' if status.final_weight == 0 else '주식'}</small></div>"
+            f"<div class='g'>{proj}{next_step_text(status)}{heat}</div></div>")
+
+
+def risk_line(risks: dict) -> str:
+    """One line for both indexes' swing; the evidence number comes from KOSPI's own history."""
+    known = {k: r for k, r in risks.items() if r}
+    if not known:
+        return ""
+    parts = " · ".join(f"{engine.INDEXES[k]['label']} <b>{r['ratio']:.1f}배</b>" for k, r in known.items())
+    worst = max(r["ratio"] for r in known.values())
+    if worst < 1.3:
+        return f"<div class='kr-risk'>흔들림 평소 수준 · {parts}</div>"
+    ref = known.get("KOSPI") or next(iter(known.values()))
+    fact = ""
+    if worst >= engine.RISK_HIGH and ref.get("hot_drop") is not None:
+        fact = (f"<br>과거 2배 넘게 흔들릴 때 {ref['hot_drop']:.0f}%가 3개월 안에 10% 넘게 더 빠짐 "
+                f"(평소 {ref['base_drop']:.0f}%) · 꼭 떨어진다는 뜻은 아님")
+    tone = " hot" if worst >= engine.RISK_HIGH else ""
+    return f"<div class='kr-risk{tone}'>⚠ 흔들림 평소 대비 {parts}{fact}</div>"
+
+
+def theme_summary(data: pd.DataFrame, sectors: dict | None = None, top: int = 8) -> pd.DataFrame:
+    """Today's top-100 by trading value grouped by theme (KRX sector when the
+    scan has none): total value, average change, count, the biggest name."""
+    if data.empty:
+        return pd.DataFrame(columns=["theme", "value", "chg", "n", "lead"])
+    frame = data.copy()
+    theme = frame["theme"] if "theme" in frame else pd.Series("", index=frame.index)
+    theme = theme.where(theme.astype(str).str.strip().ne("") & theme.notna(), None)
+    fallback = frame["code"].astype(str).map(sectors or {})
+    frame["_t"] = theme.fillna(fallback).replace("", None)
+    frame = frame.dropna(subset=["_t", "value_mil"]).sort_values("value_mil", ascending=False)
+    out = (frame.groupby("_t", sort=False)
+           .agg(value=("value_mil", "sum"), chg=("change_pct", "mean"), n=("name", "count"), lead=("name", "first"))
+           .sort_values("value", ascending=False).head(top).reset_index().rename(columns={"_t": "theme"}))
+    return out
+
+
+def theme_map_html(themes: pd.DataFrame) -> str:
+    """Tiles sized by trading value, shaded by average change (blue up, red down)."""
+    if themes.empty:
+        return ""
+    total = float(themes["value"].sum()) or 1.0
+
+    def shade(chg: float) -> str:
+        a = 0.22 + 0.6 * min(abs(chg) / 12, 1)
+        rgb = "110,168,255" if chg >= 0 else "255,90,95"
+        return f"rgba({rgb},{a:.2f})"
+
+    tiles = []
+    for r in themes.itertuples():
+        share = float(r.value) / total * 100
+        more = f" 외 {int(r.n) - 1}" if r.n > 1 else ""
+        tiles.append(f"<div style='flex:{share:.1f} 1 {max(share * 2.4, 23):.0f}%;background:{shade(r.chg)}'>"
+                     f"<b>{escape(str(r.theme))}</b><s>{escape(str(r.lead))}{more}</s><em>{r.chg:+.1f}%</em></div>")
+    return f"<div class='kr-tm'>{''.join(tiles)}</div>"
+
+
+def rank_jumps(today: pd.DataFrame, prev: pd.DataFrame, top: int = 5, min_jump: int = 15) -> pd.DataFrame:
+    """Names that climbed the trading-value ranking the most since the previous scan."""
+    if today.empty or prev.empty:
+        return pd.DataFrame()
+    frame = today.copy()
+    frame["prev"] = frame["code"].astype(str).map(dict(zip(prev["code"].astype(str), prev["rank"])))
+    frame = frame.dropna(subset=["prev"])
+    frame["jump"] = frame["prev"] - frame["rank"]
+    return frame[frame["jump"] >= min_jump].sort_values(["jump", "rank"], ascending=[False, True]).head(top)
+
+
+def jumps_html(jumps: pd.DataFrame) -> str:
+    rows = []
+    for r in jumps.itertuples():
+        theme = getattr(r, "theme", "")
+        theme = theme if isinstance(theme, str) and theme.lower() != "nan" else ""
+        chg = float(r.change_pct) if pd.notna(r.change_pct) else 0.0
+        color = UP_COLOR if chg > 0 else (DOWN_COLOR if chg < 0 else ui.TEXT)
+        rows.append(f"<div><span class='r'>{int(r.prev)}→<b>{int(r.rank)}위</b></span>"
+                    f"<span class='nm'>{escape(str(r.name))}<small>{escape(theme)} · {fmt_value_mil(r.value_mil)}</small></span>"
+                    f"<span class='p' style='color:{color}'>{chg:+.1f}%</span></div>")
+    return f"<div class='kr-jump'>{''.join(rows)}</div>"
 
 
 def render_banners(statuses: list[engine.IndexStatus], monthly_by_key: dict, today: date) -> None:
@@ -479,44 +741,146 @@ def backtest_line(backtests: dict) -> str:
             f"<span class='sep'>|</span>그냥 보유 연 {pct(hold['cagr'])} · 최대 낙폭 {pct(hold['mdd'])}{luck_line}</div>")
 
 
-def vol_text(view: engine.DailyView) -> str:
-    ratio = view.vol_ratio
-    if ratio is None:
-        return "데이터 부족"
-    label = "평소 수준" if ratio < 1.3 else (f"평소의 {ratio:.1f}배" if ratio < 2 else f"평소의 {ratio:.1f}배 · 매우 큼")
-    return f"<b>{label}</b> · 연 {view.vol:.0f}% · 평소 {view.vol_normal:.0f}%"
+def last_months(frame: pd.DataFrame, col: str, months: int | None) -> pd.DataFrame:
+    """Rows within the last `months` months of the frame (all rows when None)."""
+    if not months or frame.empty:
+        return frame
+    end = pd.Timestamp(frame[col].iloc[-1])
+    return frame[pd.to_datetime(frame[col]) > end - pd.DateOffset(months=months)]
 
 
-def render_daily(view: engine.DailyView, status: engine.IndexStatus) -> None:
-    """Readings that move every day, so a turn is visible before month-end.
-    They never change the weight; the monthly rule stays the decision."""
-    rows = []
-    if view.trend:
-        rows.append(("추세 · 105·210일선",
-                     f"{signal_chip(view.trend, '매일 기준 ')} · 105일선 {fmt_pct(view.dist_short)} · 210일선 {fmt_pct(view.dist_long)}"))
-    if view.mom_total:
-        parts = " · ".join(f"{days // 21}개월 {fmt_pct(p)}" for days, p in view.momentum if p is not None)
-        rows.append(("흐름 · 1·3·6·12개월", f"<b>{view.mom_up}/{view.mom_total} 상승</b> · {parts}"))
-    rows.append(("출렁임 · 최근 20일", vol_text(view)))
-    body = "".join(f"<div class='kr-drow'><span class='k'>{k}</span><span class='v'>{v}</span></div>" for k, v in rows)
+def build_risk_chart(series: pd.DataFrame, months: int | None = None) -> go.Figure:
+    """Swing ratio over the chosen period; above 2x is drawn red."""
+    data = last_months(series.dropna(), "Date", months)
+    fig = go.Figure()
+    fig.add_trace(go.Scatter(x=data["Date"], y=data["ratio"], mode="lines", line={"color": PMI_COLOR, "width": 1.1},
+                             hovertemplate="%{x|%Y.%m.%d} 평소의 %{y:.1f}배<extra></extra>", showlegend=False))
+    hot = data["ratio"].where(data["ratio"] >= engine.RISK_HIGH)
+    fig.add_trace(go.Scatter(x=data["Date"], y=hot, mode="lines", line={"color": RISK_COLOR, "width": 1.6},
+                             hoverinfo="skip", showlegend=False, connectgaps=False))
+    fig.add_hline(y=1, line={"color": "rgba(255,255,255,0.3)", "width": 1, "dash": "dot"})
+    fig.add_hline(y=engine.RISK_HIGH, line={"color": "rgba(224,101,106,0.65)", "width": 1, "dash": "dash"})
+    last = data.iloc[-1]
+    fig.add_trace(go.Scatter(x=[last["Date"]], y=[last["ratio"]], mode="markers", marker={"color": RISK_COLOR, "size": 8},
+                             hoverinfo="skip", showlegend=False))
+    _style(fig, 170)
+    fig.update_layout(margin={"l": 6, "r": 6, "t": 8, "b": 22})
+    short = months is not None and months <= 12
+    fig.update_xaxes(showgrid=False, tickformat="%y.%m" if short else "%Y", nticks=6)
+    top = max(4.0, float(data["ratio"].max()) * 1.05)
+    fig.update_yaxes(range=[0, top], tickvals=[1, 2, 3, 4], ticktext=["1배", "2배", "3배", "4배"], tickfont={"size": 10})
+    return fig
 
-    note = ""
-    if view.trend:
-        daily_w, month_w = engine.SIGNAL_WEIGHT[view.trend], status.final_weight
-        nxt = month_label(status.last_date.to_period("M"))
-        if daily_w > month_w:
-            note = (f"<div class='tj-note ok' style='margin:.7rem 0 0'>매일 기준으로는 {weight_text(daily_w)} 수준까지 회복 · "
-                    f"비중은 {nxt} 말 종가로 판정</div>")
-        elif daily_w < month_w:
-            note = (f"<div class='tj-note warn' style='margin:.7rem 0 0'>매일 기준으로는 {weight_text(daily_w)}로 약해짐 · "
-                    f"월말 전 하락 경고 ({nxt} 말 종가로 판정)</div>")
+
+def render_risk(daily: pd.DataFrame, status: engine.IndexStatus, is_stock: bool) -> None:
+    """Volatility warning: the only daily reading that told something on KOSPI's own
+    history. Reference only; the weight is unchanged."""
+    risk = engine.swing_risk(daily)
+    if not risk:
+        return
+    ratio, what = risk["ratio"], ("주가" if is_stock else "지수")
+    level = "평소 수준" if ratio < 1.3 else ("평소보다 큼" if ratio < engine.RISK_HIGH else "매우 큼")
+    tone = "warn" if ratio >= engine.RISK_HIGH else ""
+    head = (f"<b>흔들림 {level}</b> · 평소의 <b>{ratio:.1f}배</b> "
+            f"(최근 20일 하루 평균 ±{risk['day_now']:.1f}% · 평소 ±{risk['day_usual']:.1f}%)")
+    fact = ""
+    if risk["hot_days"] >= 20 and risk["hot_drop"] is not None:
+        fact = (f"과거 이 {what}가 평소의 2배 넘게 흔들린 날({risk['hot_days']:,}일) 중 "
+                f"<b>{risk['hot_drop']:.0f}%</b>는 3개월 안에 10% 넘게 더 빠졌습니다 "
+                f"(아무 날이나 {risk['base_drop']:.0f}%). 3개월 뒤 평균 등락은 {fmt_pct(risk['hot_avg'], 0)}로, "
+                f"크게 출렁이는 시기라는 뜻이지 꼭 떨어진다는 뜻은 아닙니다.")
     md(f"""
         <div class="kr-daily">
-          <div class="kr-zone-head"><span>매일 보는 보조 지표 · 비중은 바꾸지 않음</span>
-            <span>{ui.kdate(view.last_date)} 종가</span></div>
-          {body}{note}
+          <div class="kr-zone-head"><span>위험 경고 · 비중은 바꾸지 않음</span><span>{ui.kdate(daily['Date'].iloc[-1])} 종가</span></div>
+          <div class="tj-note {tone}" style="margin:.35rem 0 .45rem">{head}</div>
+          <div class="tj-caption">{fact}</div>
         </div>
     """)
+    span = st.radio("흔들림 기간", list(RISK_RANGES), index=2, horizontal=True, key=f"kr_rr_{status.key}",
+                    label_visibility="collapsed")
+    st.plotly_chart(build_risk_chart(risk["series"], RISK_RANGES[span]), use_container_width=True, config=PLOT_CONFIG,
+                    key=f"kr_risk_{status.key}")
+    md(f"<div class='tj-caption' style='margin:-.3rem 0 1.6rem'>노란선 = 그날의 흔들림 (평소 = 1배) · 빨강 = 2배 이상 · "
+       f"{risk['start']:%Y}년부터 이 {what}의 일봉 · 그날까지 데이터로만 계산</div>")
+
+
+def build_pmi_chart(frame: pd.DataFrame, label: str, kind: str = "pmi", months: int | None = None) -> go.Figure:
+    """Index 1-year change (left) and the backdrop series (right), monthly."""
+    cfg = MACRO[kind]
+    if months:
+        frame = frame.iloc[-months:]
+    marks = "lines+markers" if months and months <= 60 else "lines"
+    x = frame["Month"].dt.to_timestamp(how="end").dt.normalize()
+    fig = make_subplots(specs=[[{"secondary_y": True}]])
+    fig.add_trace(go.Scatter(x=x, y=frame["yoy"], name=f"{label} 1년 등락률", mode=marks, marker={"size": 4},
+                             line={"color": MA5_COLOR, "width": 1.8},
+                             hovertemplate=f"{label} 1년 %{{y:+.0f}}%<extra></extra>"), secondary_y=False)
+    fig.add_trace(go.Scatter(x=x, y=frame["pmi"], name=cfg["name"], mode=marks, marker={"size": 4}, connectgaps=False,
+                             line={"color": PMI_COLOR, "width": 1.8},
+                             hovertemplate=cfg["name"] + " %{y:.1f}<extra></extra>"), secondary_y=True)
+    fig.add_hline(y=0, line={"color": "rgba(76,141,240,0.35)", "width": 1}, secondary_y=False)
+    fig.add_hline(y=cfg["mid"], line={"color": "rgba(224,164,58,0.55)", "width": 1, "dash": "dash"}, secondary_y=True)
+    _style(fig, 300)
+    fig.update_layout(margin={"l": 6, "r": 6, "t": 34, "b": 22})
+    fig.update_xaxes(showgrid=False, tickformat="%y.%m" if months and months <= 24 else "%Y", nticks=6)
+    # Line the two centres up (index 0% = PMI 50) so a turn in one sits next to a turn in the other.
+    left = float(frame["yoy"].abs().max()) * 1.08 or 1.0
+    mid = cfg["mid"]
+    right = float((frame["pmi"] - mid).abs().max()) * 1.08 or 1.0
+    step = 100 if left > 150 else (50 if left > 70 else 25)
+    ticks = list(range(-int(left // step) * step, int(left) + 1, step))
+    fig.update_yaxes(range=[-left, left], tickvals=ticks, ticktext=[f"{v:+d}%" if v else "0%" for v in ticks],
+                     secondary_y=False, tickfont={"color": "rgba(76,141,240,0.85)", "size": 10})
+    fig.update_yaxes(range=[mid - right, mid + right], tickvals=cfg["ticks"], showgrid=False,
+                     secondary_y=True, tickfont={"color": "rgba(224,164,58,0.9)", "size": 10})
+    return fig
+
+
+def josa(word: str, with_final: str, without_final: str) -> str:
+    """Korean particle after a word: 코스피가 / 코스닥이, 코스피와 / 코스닥과."""
+    last = word[-1] if word else ""
+    has_final = "가" <= last <= "힣" and (ord(last) - 0xAC00) % 28 != 0
+    return word + (with_final if has_final else without_final)
+
+
+def render_pmi(status: engine.IndexStatus, daily: pd.DataFrame, day_key: str, head: bool = True) -> None:
+    """Business-cycle backdrop for an index. Reference only: never changes the weight."""
+    if head:
+        md("<div class='kr-section'>경기 배경 · 참고용</div>")
+    kind = st.radio("경기 지표", list(MACRO), format_func=lambda k: MACRO[k]["name"], horizontal=True,
+                    key=f"kr_macro_{status.key}", label_visibility="collapsed")
+    cfg = MACRO[kind]
+    try:
+        series, live = load_macro(kind, day_key)
+        frame = engine.index_vs_pmi(daily, series)
+    except Exception:
+        md("<div class='tj-caption'>경기 지표를 불러오지 못했습니다.</div>")
+        return
+    if frame["pmi"].notna().sum() < 36:
+        return
+    label, name = status.label, cfg["name"]
+    lag = engine.lead_lag(frame)
+    latest = frame.dropna(subset=["pmi"]).iloc[-1]
+    lead = ""
+    if lag and lag[0] > 0:
+        lead = (f"{josa(label, '이', '가')} {name}보다 <b>약 {lag[0]}개월 먼저</b> 움직였습니다 "
+                f"(같이 움직이는 정도 {lag[1]:.2f}). 지표가 나빠졌다고 나올 땐 주가가 이미 빠진 뒤인 경우가 많습니다.")
+    elif lag and lag[0] < 0:
+        lead = (f"{name}가 {label}보다 약 {-lag[0]}개월 먼저 움직였습니다 (같이 움직이는 정도 {lag[1]:.2f}).")
+    elif lag:
+        lead = (f"{josa(label, '과', '와')} {name}가 <b>거의 같은 시기</b>에 움직였습니다 "
+                f"(같이 움직이는 정도 {lag[1]:.2f}). 미리 알려 주는 신호는 아닙니다.")
+    md(f"<div class='tj-caption' style='margin:-.1rem 0 .3rem'>{cfg['read']} · "
+       f"최근 {latest['Month'].year}년 {latest['Month'].month}월 <b>{latest['pmi']:.1f}</b> · 그달 {label} 1년 등락 {fmt_pct(latest['yoy'], 0)}"
+       f"<br>{lead}<br>두 선의 기준(0% · {cfg['mid']:g})을 같은 높이에 맞춰 그렸습니다.</div>")
+    span = st.radio("경기 기간", list(MACRO_RANGES), index=3, horizontal=True, key=f"kr_mr_{status.key}",
+                    label_visibility="collapsed")
+    st.plotly_chart(build_pmi_chart(frame, label, kind, MACRO_RANGES[span]), use_container_width=True, config=PLOT_CONFIG,
+                    key=f"kr_pmi_{status.key}_{kind}")
+    stale = "오늘 자동 갱신" if live else "원본 연결 실패 · 저장본 표시"
+    md("<div class='tj-caption' style='margin-top:-.2rem'>비중 규칙에는 쓰지 않음: 2005~2026 검증에서 PMI를 규칙에 더하면 "
+       "(50 미만 회피·역발상·하락 시 감축 모두) 코스피·코스닥 성과가 좋아지지 않았습니다 · "
+       f"자료: {cfg['source']} · {stale}</div>")
 
 
 def render_rule() -> None:
@@ -538,13 +902,14 @@ def render_rule() -> None:
             판단하는 날이 하루만 달라도 결과가 크게 바뀝니다. 그래서 '월말' 대신 21거래일 단위로 판단일을 21가지로 바꿔 돌린
             범위를 함께 표시합니다(Hoffstein·Faber·Braun, Rebalance Timing Luck). 대표 수치가 범위 위쪽이면 판단일 운이 섞인 것입니다.
             추세 규칙은 대체로 <b>수익보다 낙폭을 줄이는 도구</b>입니다(Faber 2007 · Zakamulin 2018).<br><br>
-            <b>매일 보는 보조 지표 (비중은 바꾸지 않음)</b><br>
-            월말 판정 사이에도 흐름이 보이도록 매일 갱신합니다.<br>
-            · 추세: 105·210거래일 평균(≈5·10개월선의 일간판)으로 같은 규칙을 매일 적용했을 때의 비중.
-            일간 신호는 헛신호가 더 많아 판정 대신 경고로만 씁니다.<br>
-            · 흐름: 1·3·6·12개월 수익률 중 플러스인 개수. 여러 기간을 함께 보면 한 기간보다 잡음이 적습니다(Levine·Pedersen 2016).<br>
-            · 출렁임: 최근 20일 변동성 ÷ 평소(1년 변동성 중앙값). 변동성이 클 때 큰 손실이 몰립니다(Moreira·Muir 2017 · Harvey 외 2018).<br>
-            · 매일 기준과 월 비중이 다르면 위에 '회복' 또는 '하락 경고'로 표시합니다.<br><br>
+            <b>위험 경고 · 흔들림 (비중은 바꾸지 않음)</b><br>
+            최근 20일 하루 등락폭 ÷ 평소(그날까지의 1년 단위 흔들림 중간값). 코스피 2004~2026에서 평소의 2배 넘게 흔들린 날은
+            45%가 3개월 안에 10% 넘게 더 빠졌습니다(아무 날 20%). 다만 하락장 몇 번(2008·2020·2024·2026)의 기록이라 참고용입니다.<br>
+            같은 방식으로 확인한 추세(105·210일선, 24% 대 20%)와 1·3·6·12개월 수익률(22% 대 20%)은 차이가 거의 없어 표시하지 않습니다.
+            월말 판정을 매일 판정으로 바꾸는 것도 시험했지만 코스피는 여유폭에 따라 결과가 흔들렸고 코스닥은 나빠져, 월말 판정을 유지합니다.<br><br>
+            <b>경기 배경 (참고용)</b><br>
+            미국 ISM 제조업 PMI와 한국 OECD 경기선행지수를 지수 1년 등락률과 함께 표시합니다. 코스피는 PMI보다 약 3개월 먼저,
+            한국 경기선행지수와는 거의 같은 시기에 움직였습니다. 규칙에 더해도 성과가 좋아지지 않아 비중에는 쓰지 않습니다.<br><br>
             <b>시장 필터 (개별 종목)</b><br>
             종목의 비중은 그 종목이 속한 시장(코스피 또는 코스닥)의 비중을 넘지 않습니다. 지수가 50%면 종목도 최대 50%,
             0%면 0%. 현재 상장 종목 무작위 100개씩 두 번 확인했을 때, 규칙을 써도 손해 보는 종목이 약 49% → 38%,
@@ -682,7 +1047,7 @@ def line_fields(r, ok: bool) -> dict:
 
 
 def render_top100() -> None:
-    md("<div class='kr-section'>신호 100% 종목</div>")
+    md(step_head(4, "신호 100% 종목", "다음 달 예상 100%"))
     kind = st.radio("종류", ["stock", "etf"], format_func={"stock": "주식", "etf": "ETF"}.get,
                     horizontal=True, key="kr_top_kind", label_visibility="collapsed")
     data = load_top100(kind)
@@ -693,11 +1058,9 @@ def render_top100() -> None:
     this_m, next_m = (day.to_period("M")), (day.to_period("M") + 1)
     scope = "" if kind == "stock" else "<br>채권·금리형 제외 · 지수형은 지수 신호 · 레버리지는 100%일 때만"
     universe = "거래대금 상위 100 주식" if kind == "stock" else "거래대금 상위 30 ETF"
-    md(f"<div class='tj-caption' style='margin:-.1rem 0 .9rem'>{ui.kdate(day)} 종가 · {universe} 중 {next_m.month}월 예상 100% · 과열 아님 · "
-       f"상승 전환 먼저 · 누르면 상세{scope}</div>")
-    filt = "시장 필터: 종목 비중은 코스피·코스닥 신호를 넘지 않습니다. " if kind == "stock" else ""
-    md("<div class='tj-caption' style='margin:-.5rem 0 .9rem'>" + filt + "이 규칙은 지수에서 검증됐습니다. 개별 종목은 수익을 늘리기보다 하락폭을 줄이는 쪽이라, "
-       "종목 아래의 <b>과거 성과</b>(규칙 vs 그냥 보유)를 함께 보세요. 매수 추천이 아닙니다.</div>")
+    filt = " · 지수 비중을 넘지 않게 제한" if kind == "stock" else ""
+    md(f"<div class='tj-caption' style='margin:-.1rem 0 .9rem'>{ui.kdate(day)} 종가 · {universe} 중 {next_m.month}월 예상 100% · 과열 아님"
+       f"{filt} · 누르면 상세 · 매수 추천 아님{scope}</div>")
     ok = data[data["status"] == "ok"].copy()
     hot_mask = ok["overheated"].astype(str).str.lower().eq("true") if "overheated" in ok else pd.Series(False, index=ok.index)
     # Candidates: projected 100% next month and not overheated; upgrades first,
@@ -862,14 +1225,18 @@ _fragment = getattr(st, "fragment", None) or (lambda func: func)
 def render_charts(status: engine.IndexStatus, daily: pd.DataFrame, monthly: pd.DataFrame, digits: int, today: date) -> None:
     """The combined chart with its own range picker (like the US page);
     changing the range reruns only this part."""
-    _, range_col = st.columns([1, 1.2])
-    with range_col:
-        label = st.radio("기간", list(RANGE_YEARS), index=1, horizontal=True, key="kr_range",
-                         label_visibility="collapsed")
+    label = st.radio("기간", list(RANGE_YEARS), index=1, horizontal=True, key="kr_range",
+                     label_visibility="collapsed")
     years = RANGE_YEARS[label]
-    st.plotly_chart(build_combined_chart(monthly, daily, status, years=years, digits=digits),
-                    use_container_width=True, config=PLOT_CONFIG)
-    md(signal_key_html())
+    if years <= DAILY_CHART_MAX_YEARS:
+        st.plotly_chart(build_price_chart(monthly, daily, status, months=int(round(years * 12)), digits=digits),
+                        use_container_width=True, config=PLOT_CONFIG)
+        md("<div class='tj-caption' style='margin-top:-.2rem'>선 = 매일 종가 · 점 = 월말 종가(판정하는 날) · "
+           "배경 = 그달 주식 비중 · 오른쪽 두 선 = 이달 말 종가가 넘어야 하는 값 · 노란 점 = 오늘</div>")
+    else:
+        st.plotly_chart(build_combined_chart(monthly, daily, status, years=int(years), digits=digits),
+                        use_container_width=True, config=PLOT_CONFIG)
+        md(signal_key_html())
     export = monthly.copy()
     export["Month"] = export["Month"].astype(str)
     export["Date"] = pd.to_datetime(export["Date"]).dt.strftime("%Y-%m-%d")
@@ -930,65 +1297,104 @@ def main() -> None:
     if st.session_state.get("kr_index") not in keys:
         st.session_state["kr_index"] = keys[0]
 
-    # Upper part (cards, search, detail, chart) is drawn above the candidate
-    # list, but the list runs first: a tap on a candidate then sets the search
-    # box in this same run — one rerun, nothing inserted, nothing reloaded.
-    upper, lower = st.container(), st.container()
-    with lower:
+    # Phone-first, read top to bottom in about a minute:
+    # 1 market weather · 2 where the money went · 3 rank climbers · 4 signal-100% names · more.
+    # The list (4) runs first: a tap on a name sets the search box in this same run.
+    weather, flow, listing, more = st.container(), st.container(), st.container(), st.container()
+    with listing:
         render_top100()
-    with upper:
-        render_upper(statuses, dailies, monthly_by_key, keys, today, day_key)
-
-    render_rule()
+    with weather:
+        searching = render_upper(statuses, dailies, monthly_by_key, keys, today, day_key)
+    if not searching:
+        with flow:
+            render_flow(day_key)
+        with more:
+            render_more(statuses, dailies, monthly_by_key, today, day_key)
+    else:
+        with more:
+            render_rule()
     st.markdown(ui.footer_html(), unsafe_allow_html=True)
 
 
-def render_upper(statuses: dict, dailies: dict, monthly_by_key: dict, keys: list, today: date, day_key: str) -> None:
+def render_upper(statuses: dict, dailies: dict, monthly_by_key: dict, keys: list, today: date, day_key: str) -> bool:
+    """Step 1 (both indexes, tap to pick) and the search box. Returns True when a
+    search is showing, in which case the stock's own detail is drawn here."""
     searching = bool(str(st.session_state.get("kr_query") or "").strip())
-
-    # The index cards are the picker: a tap selects (an invisible button covers each card).
-    for col, key in zip(st.columns(len(keys), gap="large"), keys):
+    updated = max(s.last_date for s in statuses.values())
+    md(step_head(1, "시장 날씨", f"{ui.kdate(updated)} 종가"))
+    for col, key in zip(st.columns(len(keys), gap="small"), keys):
         with col:
-            md(index_panel(statuses[key], selected=(key == st.session_state["kr_index"] and not searching)))
+            md(weather_card(statuses[key], selected=(key == st.session_state["kr_index"] and not searching)))
             st.button(f"{engine.INDEXES[key]['label']} 보기", key=f"kr_card_{key}", on_click=pick_index, args=(key,))
+    md(risk_line({k: load_risk(k, day_key) for k in keys}))
 
     query = st.text_input(
         "종목 · ETF 검색", key="kr_query", label_visibility="collapsed",
         placeholder="종목 · ETF 검색 · 삼성전자, 005930, KODEX 레버리지",
     )
     sync_query_param(query.strip())
-    if query.strip():
-        target = resolve_search(query, today, day_key)
-        if target is None:
-            return
-        gate_key = target.market if target.is_stock and target.market in statuses else None
-        if gate_key:   # same market filter as the list, so a name looks the same in both places
-            target = replace(target, status=engine.cap_to_market(target.status, statuses[gate_key]))
-        md("<div class='kr-panels single'>" + index_panel(target.status, market_text(target.market), selected=True) + "</div>")
-        md("<div class='tj-caption' style='margin:.2rem 0 0'>규칙은 지수 기준으로 검증 · 아래 과거 성과 참고</div>")
-        eyebrow = ""
-    else:
-        gate_key = None
-        selected = st.session_state["kr_index"]
-        cfg = engine.INDEXES[selected]
-        target = Target(statuses[selected], dailies[selected], monthly_by_key[selected], cfg["symbol"], cfg["start_year"], selected)
-        eyebrow = ""
-
+    if not query.strip():
+        return False
+    target = resolve_search(query, today, day_key)
+    if target is None:
+        return True
+    gate_key = target.market if target.is_stock and target.market in statuses else None
+    if gate_key:   # same market filter as the list, so a name looks the same in both places
+        target = replace(target, status=engine.cap_to_market(target.status, statuses[gate_key]))
+    md("<div class='kr-panels single'>" + index_panel(target.status, market_text(target.market), selected=True) + "</div>")
+    md("<div class='tj-caption' style='margin:.2rem 0 0'>규칙은 지수 기준으로 검증 · 개별 종목은 참고용</div>")
     status, daily, monthly = target.status, target.daily, target.monthly
-    digits = price_digits(status.key)
-    render_detail(status, today, eyebrow)
-
+    render_detail(status, today, "")
     try:
-        backtests = load_backtests(target.symbol, target.start_year, day_key, gate_key,
-                                   STOCK_COST if target.is_stock and target.market in engine.INDEXES else engine.TRADE_COST)
-    except Exception:
-        backtests = None
-    if backtests:
-        md(backtest_line(backtests))
-
-    try:
-        render_daily(engine.daily_view(daily), status)
+        render_risk(daily, status, target.is_stock)
     except Exception:
         pass
+    render_charts(status, daily, monthly, price_digits(status.key), today)
+    return True
 
-    render_charts(status, daily, monthly, digits, today)
+
+def render_flow(day_key: str) -> None:
+    """Steps 2-3 from today's top-100 scan: themes the money went to, and climbers."""
+    data = load_top100("stock")
+    if data.empty:
+        return
+    day = pd.Timestamp(data["date"].iloc[0])
+    try:
+        sectors = sector_map(day_key)
+    except Exception:
+        sectors = {}
+    themes = theme_summary(data, sectors)
+    if not themes.empty:
+        md(step_head(2, "오늘 돈이 몰린 테마", f"{ui.kdate(day)} 거래대금 상위 100"))
+        md(theme_map_html(themes))
+        md("<div class='tj-caption' style='margin-top:.4rem'>크기 = 거래대금 · 색 = 평균 등락률 (파랑 상승 · 빨강 하락) · "
+           "장 마감 후 하루 한 번 갱신 · 지금 돈이 몰린 곳이지, 앞으로 오른다는 근거는 아님</div>")
+    prev = load_prev_top100(str(day.date()))
+    jumps = rank_jumps(data, prev)
+    prev_day = ui.kdate(pd.Timestamp(prev["date"].iloc[0])) if not prev.empty else ""
+    md(step_head(3, "거래대금 순위 급상승", f"{prev_day} → {ui.kdate(day)}" if prev_day else ""))
+    if prev.empty:
+        md("<div class='tj-caption'>전날 순위 자료 없음</div>")
+    elif jumps.empty:
+        md("<div class='tj-caption'>15계단 넘게 오른 종목 없음</div>")
+    else:
+        md(jumps_html(jumps))
+
+
+def render_more(statuses: dict, dailies: dict, monthly_by_key: dict, today: date, day_key: str) -> None:
+    """Everything else, folded: the selected index's chart, swing, backdrop, rule."""
+    key = st.session_state["kr_index"]
+    status, daily, monthly = statuses[key], dailies[key], monthly_by_key[key]
+    risk = load_risk(key, day_key)
+    md(step_head(None, "더 보기", f"{status.label} · 위 카드로 바꾸기"))
+    with st.expander(f"가격과 비중 차트 · {status.label}"):
+        render_detail(status, today, "")
+        render_charts(status, daily, monthly, price_digits(key), today)
+    with st.expander(f"흔들림 · {status.label}" + (f" 평소의 {risk['ratio']:.1f}배" if risk else "")):
+        try:
+            render_risk(daily, status, False)
+        except Exception:
+            md("<div class='tj-caption'>흔들림을 계산하지 못했습니다.</div>")
+    with st.expander("경기 배경 · 미국 PMI / 한국 경기선행지수"):
+        render_pmi(status, daily, day_key, head=False)
+    render_rule()
