@@ -1,0 +1,107 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <style>
+    /* Steps 2-3 of the 한국 시장 page: theme tiles (tap = that theme's names)
+       and rank climbers. A tap on a name sends its code back to Streamlit,
+       which draws that name's month-end chart right below. */
+    html, body { margin: 0; padding: 0; background: transparent; color: #F2F5F8;
+      font-family: -apple-system, BlinkMacSystemFont, "Inter", "Pretendard", "Apple SD Gothic Neo", "Malgun Gothic", sans-serif;
+      -webkit-font-smoothing: antialiased; font-variant-numeric: tabular-nums; }
+    * { box-sizing: border-box; }
+    .tm { display: flex; flex-wrap: wrap; gap: 3px; }
+    .tm button { appearance: none; border: 0; font: inherit; text-align: left; cursor: pointer; min-height: 62px; min-width: 0;
+      border-radius: 7px; padding: 6px 7px; display: flex; flex-direction: column; justify-content: space-between; overflow: hidden;
+      outline: 2px solid transparent; outline-offset: -2px; color: #fff; }
+    .tm button.on { outline-color: #F2F5F8; }
+    .tm b { font-size: 12.8px; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; display: block; }
+    .tm s { text-decoration: none; font-size: 10.9px; color: rgba(255,255,255,.8); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; display: block; }
+    .tm em { font-style: normal; font-size: 12.5px; font-weight: 700; }
+    .hint { color: rgba(255,255,255,.42); font-size: 11.5px; margin: 7px 0 2px; }
+    .list { margin-top: 6px; }
+    .list .t { color: rgba(255,255,255,.55); font-size: 12px; font-weight: 600; margin: 8px 0 2px; display: flex; justify-content: space-between; }
+    .list .t span { cursor: pointer; color: rgba(255,255,255,.45); }
+    .row { display: grid; grid-template-columns: minmax(0,1fr) auto; grid-template-areas: "nm chg" "sub w"; row-gap: 2px; column-gap: 12px;
+      align-items: baseline; padding: 10px 2px; border-bottom: 1px solid rgba(255,255,255,.05); cursor: pointer; }
+    .row:hover { background: rgba(255,255,255,.03); }
+    .row.active { background: rgba(255,255,255,.06); box-shadow: inset 2px 0 0 #F2F5F8; }
+    .nm { grid-area: nm; min-width: 0; font-weight: 650; font-size: 14.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .chg { grid-area: chg; text-align: right; font-weight: 650; font-size: 13.5px; }
+    .sub { grid-area: sub; min-width: 0; color: rgba(255,255,255,.5); font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .w { grid-area: w; text-align: right; color: rgba(255,255,255,.6); font-size: 12.5px; white-space: nowrap; }
+    .w b { color: #F2F5F8; }
+    .rk { color: rgba(255,255,255,.5); margin-right: 6px; font-size: 12px; font-weight: 500; }
+    .rk b { color: #F2F5F8; }
+    .up { color: #6EA8FF; } .down { color: #FF5A5F; }
+    .chev { color: rgba(255,255,255,.35); margin-left: 6px; }
+  </style>
+</head>
+<body>
+  <div id="root"></div>
+  <script>
+    const Streamlit = {
+      ready() { window.parent.postMessage({ isStreamlitMessage: true, type: "streamlit:componentReady", apiVersion: 1 }, "*"); },
+      setFrameHeight(h) { window.parent.postMessage({ isStreamlitMessage: true, type: "streamlit:setFrameHeight", height: h }, "*"); },
+      setComponentValue(v) { window.parent.postMessage({ isStreamlitMessage: true, type: "streamlit:setComponentValue", value: v, dataType: "json" }, "*"); }
+    };
+    const esc = (v) => String(v ?? "").replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;").replaceAll('"', "&quot;");
+    function resize() { Streamlit.setFrameHeight(Math.max(1, Math.ceil(document.getElementById("root").getBoundingClientRect().height))); }
+    const tone = (c) => c > 0 ? "up" : (c < 0 ? "down" : "");
+    const pct = (c) => (c > 0 ? "+" : "") + Number(c).toFixed(1) + "%";
+    function shade(c) { const a = 0.22 + 0.6 * Math.min(Math.abs(c) / 12, 1); return c >= 0 ? `rgba(110,168,255,${a.toFixed(2)})` : `rgba(255,90,95,${a.toFixed(2)})`; }
+    let openTheme = null, lastArgs = {};
+    function row(r, selected, lead, inTheme) {
+      const w = r.n ? (r.w && r.w !== r.n ? `${esc(r.w)} → <b>${esc(r.n)}</b>` : `다음 달 <b>${esc(r.n)}</b>`) : "";
+      const sub = inTheme ? `거래대금 ${esc(r.value)}` : esc(r.sub);
+      return `<div class="row${r.code === selected ? " active" : ""}" role="button" tabindex="0" data-code="${esc(r.code)}" data-name="${esc(r.name)}" data-market="${esc(r.market)}">
+        <span class="nm">${lead || ""}${esc(r.name)}</span><span class="chg ${tone(r.chg)}">${pct(r.chg)}</span>
+        <span class="sub">${sub}</span><span class="w">${w}<span class="chev">›</span></span></div>`;
+    }
+    function render(args) {
+      lastArgs = args || lastArgs; args = lastArgs;
+      const sel = args.selected || "";
+      let html = "";
+      if (args.mode === "themes") {
+        const themes = args.themes || [];
+        if (openTheme && !themes.some((t) => t.theme === openTheme)) openTheme = null;
+        const total = themes.reduce((s, t) => s + t.value, 0) || 1;
+        html += `<div class="tm">` + themes.map((t) => {
+          const share = t.value / total * 100;
+          return `<button data-theme="${esc(t.theme)}" class="${t.theme === openTheme ? "on" : ""}" style="flex:${share.toFixed(1)} 1 ${Math.max(share * 2.4, 23).toFixed(0)}%;background:${shade(t.chg)}">
+            <b>${esc(t.theme)}</b><s>${esc(t.lead)}${t.n > 1 ? " 외 " + (t.n - 1) : ""}</s><em>${pct(t.chg)}</em></button>`;
+        }).join("") + `</div>`;
+        if (openTheme) {
+          const t = themes.find((x) => x.theme === openTheme);
+          html += `<div class="list"><div class="t">${esc(t.theme)} · ${t.rows.length}종목<span data-close="1">접기 ✕</span></div>` +
+            t.rows.map((r) => row(r, sel, "", true)).join("") + `</div>`;
+        } else {
+          html += `<div class="hint">테마를 누르면 종목, 종목을 누르면 아래에 월말 전략 차트</div>`;
+        }
+      } else {
+        html += `<div class="list">` + (args.rows || []).map((r) =>
+          row(r, sel, `<span class="rk">${esc(r.prev)}→<b>${esc(r.rank)}위</b></span>`)).join("") + `</div>`;
+      }
+      document.getElementById("root").innerHTML = html;
+      document.querySelectorAll(".tm button").forEach((b) => b.addEventListener("click", () => {
+        openTheme = openTheme === b.dataset.theme ? null : b.dataset.theme; render(lastArgs);
+      }));
+      document.querySelectorAll("[data-close]").forEach((b) => b.addEventListener("click", () => { openTheme = null; render(lastArgs); }));
+      document.querySelectorAll(".row").forEach((el) => {
+        const pick = () => {
+          document.querySelectorAll(".row.active").forEach((x) => x.classList.remove("active"));
+          el.classList.add("active");
+          Streamlit.setComponentValue({ code: el.dataset.code, name: el.dataset.name, market: el.dataset.market, nonce: Date.now() });
+        };
+        el.addEventListener("click", pick);
+        el.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); pick(); } });
+      });
+      resize(); requestAnimationFrame(() => { resize(); requestAnimationFrame(resize); });
+    }
+    window.addEventListener("message", (e) => { if (e.data.type === "streamlit:render") render(e.data.args); });
+    window.addEventListener("resize", resize);
+    Streamlit.ready();
+  </script>
+</body>
+</html>

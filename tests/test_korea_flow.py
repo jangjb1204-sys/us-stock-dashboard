@@ -89,3 +89,13 @@ def test_risk_line_wording():
     assert "45%" in kd.risk_line({"KOSPI": hot, "KOSDAQ": calm}) and "hot" in kd.risk_line({"KOSPI": hot})
     assert "평소 수준" in kd.risk_line({"KOSPI": calm})
     assert kd.risk_line({"KOSPI": None}) == ""
+
+
+def test_theme_payload_lists_each_themes_names():
+    data = TODAY.assign(market="KOSPI", status="ok", weight=0.0, next_weight=0.0)
+    payload = kd.theme_payload(data, sectors={"053300": "보안"})
+    hbm = payload[0]
+    assert hbm["theme"] == "HBM" and [r["name"] for r in hbm["rows"]] == ["SK하이닉스", "삼성전자"]
+    assert hbm["rows"][0]["code"] == "000660" and hbm["rows"][0]["market"] == "KOSPI"
+    assert hbm["rows"][0]["n"] == "0%" and "거래대금" in hbm["rows"][0]["sub"] and hbm["rows"][0]["theme"] == "HBM"
+    assert sum(len(t["rows"]) for t in payload) == sum(t["n"] for t in payload)
