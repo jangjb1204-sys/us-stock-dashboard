@@ -84,7 +84,14 @@ div[data-testid="stColumn"]:has([class*="st-key-kr_card_"]):hover .kr-panel:not(
 .st-key-kr_range label[data-testid="stRadioOption"] {{ min-height:30px!important; height:30px!important; padding:0 10px!important; }}
 .kr-section {{ margin:2.6rem 0 .6rem; color:{ui.TEXT}; font-size:1.05rem; font-weight:650; }}
 .kr-zone-foot b {{ color:{ui.TEXT}; font-weight:600; }}
-@media (max-width:640px) {{ .kr-panels {{ grid-template-columns:1fr; }} .kr-panel .weight {{ font-size:40px; }} }}
+.kr-bt .luck {{ display:block; margin-top:.25rem; }}
+.kr-daily {{ margin:0 0 1.9rem; }}
+.kr-drow {{ display:flex; justify-content:space-between; align-items:baseline; gap:14px; padding:.6rem 0; border-top:1px solid {ui.LINE}; font-size:.86rem; }}
+.kr-drow .k {{ color:{ui.MUTED}; white-space:nowrap; }}
+.kr-drow .v {{ text-align:right; color:rgba(255,255,255,.72); font-variant-numeric:tabular-nums; }}
+.kr-drow .v b {{ color:{ui.TEXT}; font-weight:600; }}
+@media (max-width:640px) {{ .kr-panels {{ grid-template-columns:1fr; }} .kr-panel .weight {{ font-size:40px; }}
+    .kr-drow {{ flex-direction:column; gap:3px; }} .kr-drow .v {{ text-align:left; }} }}
 </style>
 """)
 
@@ -144,9 +151,16 @@ def load_stock(code: str, market: str, day_key: str) -> dict | None:
 def load_backtests(symbol: str, start_year: int, day_key: str, gate_key: str | None = None, cost: float = engine.TRADE_COST) -> dict:
     daily = load_history(symbol, start_year, day_key)[0]
     gate = engine.index_gate_series(load_daily(gate_key, day_key)) if gate_key else None
+    luck = None
+    if gate is None and symbol in {cfg["symbol"] for cfg in engine.INDEXES.values()}:
+        try:   # how much the result depends on the decision day (indexes only)
+            luck = engine.decision_day_range(daily, engine.DEV_THRESHOLD, trade_cost=cost)
+        except Exception:
+            luck = None
     return {
         "overlay": engine.run_backtest(daily, engine.DEV_THRESHOLD, trade_cost=cost, market_gate=gate),
         "filtered": bool(gate_key),
+        "luck": luck,
     }
 
 
@@ -455,9 +469,54 @@ def backtest_line(backtests: dict) -> str:
     rule, hold = over["system"], over["hold"]
     pct = lambda v: fmt_pct(v * 100, 1, sign=False)
     tail = "<span class='sep'>·</span>시장 필터 적용" if backtests.get("filtered") else ""
-    return (f"<div class='kr-bt'>과거 성과 {over['start']:%Y}~{tail}"
+    luck = backtests.get("luck")
+    luck_line = ""
+    if luck:
+        luck_line = (f"<span class='luck'>판단하는 날을 월말 대신 다른 날로 바꾸면 연 {pct(luck['cagr_min'])}~{pct(luck['cagr_max'])}"
+                     f" · 최대 낙폭 {pct(luck['mdd_best'])}~{pct(luck['mdd_worst'])} ({luck['runs']}가지)</span>")
+    return (f"<div class='kr-bt'>과거 성과 {over['start']:%Y}~{tail}<span class='sep'>·</span>다음 날 종가 체결"
             f"<span class='sep'>·</span>이 규칙 연 <b>{pct(rule['cagr'])}</b> · 최대 낙폭 {pct(rule['mdd'])}"
-            f"<span class='sep'>|</span>그냥 보유 연 {pct(hold['cagr'])} · 최대 낙폭 {pct(hold['mdd'])}</div>")
+            f"<span class='sep'>|</span>그냥 보유 연 {pct(hold['cagr'])} · 최대 낙폭 {pct(hold['mdd'])}{luck_line}</div>")
+
+
+def vol_text(view: engine.DailyView) -> str:
+    ratio = view.vol_ratio
+    if ratio is None:
+        return "데이터 부족"
+    label = "평소 수준" if ratio < 1.3 else (f"평소의 {ratio:.1f}배" if ratio < 2 else f"평소의 {ratio:.1f}배 · 매우 큼")
+    return f"<b>{label}</b> · 연 {view.vol:.0f}% · 평소 {view.vol_normal:.0f}%"
+
+
+def render_daily(view: engine.DailyView, status: engine.IndexStatus) -> None:
+    """Readings that move every day, so a turn is visible before month-end.
+    They never change the weight; the monthly rule stays the decision."""
+    rows = []
+    if view.trend:
+        rows.append(("추세 · 105·210일선",
+                     f"{signal_chip(view.trend, '매일 기준 ')} · 105일선 {fmt_pct(view.dist_short)} · 210일선 {fmt_pct(view.dist_long)}"))
+    if view.mom_total:
+        parts = " · ".join(f"{days // 21}개월 {fmt_pct(p)}" for days, p in view.momentum if p is not None)
+        rows.append(("흐름 · 1·3·6·12개월", f"<b>{view.mom_up}/{view.mom_total} 상승</b> · {parts}"))
+    rows.append(("출렁임 · 최근 20일", vol_text(view)))
+    body = "".join(f"<div class='kr-drow'><span class='k'>{k}</span><span class='v'>{v}</span></div>" for k, v in rows)
+
+    note = ""
+    if view.trend:
+        daily_w, month_w = engine.SIGNAL_WEIGHT[view.trend], status.final_weight
+        nxt = month_label(status.last_date.to_period("M"))
+        if daily_w > month_w:
+            note = (f"<div class='tj-note ok' style='margin:.7rem 0 0'>매일 기준으로는 {weight_text(daily_w)} 수준까지 회복 · "
+                    f"비중은 {nxt} 말 종가로 판정</div>")
+        elif daily_w < month_w:
+            note = (f"<div class='tj-note warn' style='margin:.7rem 0 0'>매일 기준으로는 {weight_text(daily_w)}로 약해짐 · "
+                    f"월말 전 하락 경고 ({nxt} 말 종가로 판정)</div>")
+    md(f"""
+        <div class="kr-daily">
+          <div class="kr-zone-head"><span>매일 보는 보조 지표 · 비중은 바꾸지 않음</span>
+            <span>{ui.kdate(view.last_date)} 종가</span></div>
+          {body}{note}
+        </div>
+    """)
 
 
 def render_rule() -> None:
@@ -471,7 +530,21 @@ def render_rule() -> None:
             이격도 = 종가 ÷ 60거래일 평균 × 100. {engine.DEV_THRESHOLD:.0f} 이상인 동안 한 단계 낮춤(100→50, 50→0).<br><br>
             <b>근거</b><br>
             『돈을 불러오는 TIP』의 비중 규칙(이격도 130, 5개월선, 주봉 RSI 70)을 코스피 2004~·코스닥 2001~ 일봉으로 검증.
-            5개월선이 뼈대, 이격도는 120에서 수익률·낙폭 모두 개선(코스닥은 130 도달 이력 없음). RSI 70은 과다 발동으로 제외.<br><br>
+            5개월선이 뼈대, 이격도는 120에서 수익률·낙폭 모두 개선(코스닥은 130 도달 이력 없음). RSI 70은 과다 발동으로 제외.
+            (120은 같은 기간 데이터로 고른 값이라 실제 효과는 이보다 작을 수 있음.)<br><br>
+            <b>과거 성과 계산</b><br>
+            월말 종가는 장이 끝나야 알 수 있으므로 매매는 <b>다음 날 종가</b>로 계산합니다(당일 종가 매매는 미래 정보를 쓴 셈이라
+            성과가 부풀려짐 · Zakamulin 2018). 거래비용 지수·ETF 0.1%, 개별 종목 0.3%. 배당 미포함, 현금 이자 0.<br>
+            판단하는 날이 하루만 달라도 결과가 크게 바뀝니다. 그래서 '월말' 대신 21거래일 단위로 판단일을 21가지로 바꿔 돌린
+            범위를 함께 표시합니다(Hoffstein·Faber·Braun, Rebalance Timing Luck). 대표 수치가 범위 위쪽이면 판단일 운이 섞인 것입니다.
+            추세 규칙은 대체로 <b>수익보다 낙폭을 줄이는 도구</b>입니다(Faber 2007 · Zakamulin 2018).<br><br>
+            <b>매일 보는 보조 지표 (비중은 바꾸지 않음)</b><br>
+            월말 판정 사이에도 흐름이 보이도록 매일 갱신합니다.<br>
+            · 추세: 105·210거래일 평균(≈5·10개월선의 일간판)으로 같은 규칙을 매일 적용했을 때의 비중.
+            일간 신호는 헛신호가 더 많아 판정 대신 경고로만 씁니다.<br>
+            · 흐름: 1·3·6·12개월 수익률 중 플러스인 개수. 여러 기간을 함께 보면 한 기간보다 잡음이 적습니다(Levine·Pedersen 2016).<br>
+            · 출렁임: 최근 20일 변동성 ÷ 평소(1년 변동성 중앙값). 변동성이 클 때 큰 손실이 몰립니다(Moreira·Muir 2017 · Harvey 외 2018).<br>
+            · 매일 기준과 월 비중이 다르면 위에 '회복' 또는 '하락 경고'로 표시합니다.<br><br>
             <b>시장 필터 (개별 종목)</b><br>
             종목의 비중은 그 종목이 속한 시장(코스피 또는 코스닥)의 비중을 넘지 않습니다. 지수가 50%면 종목도 최대 50%,
             0%면 0%. 현재 상장 종목 무작위 100개씩 두 번 확인했을 때, 규칙을 써도 손해 보는 종목이 약 49% → 38%,
@@ -912,5 +985,10 @@ def render_upper(statuses: dict, dailies: dict, monthly_by_key: dict, keys: list
         backtests = None
     if backtests:
         md(backtest_line(backtests))
+
+    try:
+        render_daily(engine.daily_view(daily), status)
+    except Exception:
+        pass
 
     render_charts(status, daily, monthly, digits, today)

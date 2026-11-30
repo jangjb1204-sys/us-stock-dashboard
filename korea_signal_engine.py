@@ -19,6 +19,12 @@ Rule
    While it is >= DEV_THRESHOLD (120), cut the base weight one step
    (100% -> 50%, 50% -> 0%). It releases as soon as disparity drops back.
 
+Backtests trade at the next day's close (EXEC_LAG_DAYS): a month-end close is
+only known after the close. decision_day_range() shows how much the result
+depends on the decision day. daily_view() gives readings that move every day
+(daily 105/210-day trend, 1-3-6-12 month momentum, volatility vs usual); they
+are shown beside the rule and never change the weight.
+
 Data comes from Yahoo Finance's daily chart API. Long ranges are requested in
 CHUNK_YEARS-year slices because Yahoo silently switches very long daily
 requests to a coarser interval.
@@ -50,6 +56,20 @@ MA_SHORT_MONTHS = 5
 MA_LONG_MONTHS = 10
 CHUNK_YEARS = 4
 TRADE_COST = 0.001  # 0.1% of the traded weight each time the weight changes
+# A month-end close is only known after the close, so trades happen at the next
+# day's close. Trading on the deciding close itself is look-ahead (Zakamulin 2018).
+EXEC_LAG_DAYS = 1
+# Decision-day range: the same rule with 21-trading-day "months" ending on each
+# of the 21 possible days (Hoffstein, Faber & Braun, "Rebalance Timing Luck").
+LUCK_BLOCK_DAYS = 21
+
+# Daily helper readings (do not change the weight; shown beside the monthly rule).
+# 105 / 210 trading days ~ 5 / 10 months, the daily form of the monthly averages.
+DAILY_MA_SHORT = 105
+DAILY_MA_LONG = 210
+MOMENTUM_DAYS = (21, 63, 126, 252)   # 1, 3, 6, 12 months (Levine & Pedersen 2016)
+VOL_DAYS = 20
+VOL_NORMAL_DAYS = 252                # "usual" swing = median of past 1-year volatility
 
 SIGNAL_WEIGHT = {"green": 1.0, "yellow": 0.5, "red": 0.0}
 # Named by the stock weight they set (no traffic-light names or emoji in the UI).
@@ -622,6 +642,43 @@ def daily_base_signal(daily: pd.DataFrame, monthly: pd.DataFrame) -> pd.Series:
     return sig.ffill().reset_index(drop=True)
 
 
+def _decided_weights(base_w: np.ndarray, disp: np.ndarray, gate: np.ndarray | None,
+                      dev_threshold: float | None) -> np.ndarray:
+    """Weight decided at each day's close: month signal in force, overheat cut, market cap."""
+    w = base_w.copy()
+    if dev_threshold is not None:
+        hot = ~np.isnan(disp) & (disp >= dev_threshold)
+        w[hot] = np.maximum(w[hot] - 0.5, 0.0)
+    if gate is not None:
+        has_gate = ~np.isnan(gate)
+        w[has_gate] = np.minimum(w[has_gate], gate[has_gate])
+    return w
+
+
+def _simulate(closes: np.ndarray, decided: np.ndarray, start: int, trade_cost: float,
+              exec_lag: int) -> tuple[np.ndarray, np.ndarray]:
+    """Close-to-close NAVs from `start`. The weight decided at close d is traded at
+    close d+exec_lag, so day t's return is earned by the weight decided at close
+    t-1-exec_lag. exec_lag=0 trades on the very close that made the decision
+    (only possible in hindsight); 1 = the next day's close. Cash earns nothing."""
+    n = len(closes)
+    nav_sys = np.full(n, np.nan)
+    nav_hold = np.full(n, np.nan)
+    nav_sys[start] = nav_hold[start] = 1.0
+    # Same-close runs start invested at the first decision (as before); with a lag
+    # the strategy starts in cash and buys when its first decision is executed.
+    prev_w = decided[start] if exec_lag == 0 else 0.0
+    for t in range(start + 1, n):
+        ret = closes[t] / closes[t - 1] - 1
+        d = t - 1 - exec_lag
+        w = decided[d] if d >= start else 0.0
+        cost = abs(w - prev_w) * trade_cost
+        nav_sys[t] = nav_sys[t - 1] * (1 + w * ret - cost)
+        nav_hold[t] = nav_hold[t - 1] * (1 + ret)
+        prev_w = w
+    return nav_sys, nav_hold
+
+
 def run_backtest(
     daily: pd.DataFrame,
     dev_threshold: float | None = DEV_THRESHOLD,
@@ -629,10 +686,12 @@ def run_backtest(
     min_periods: int | None = None,
     trade_cost: float = TRADE_COST,
     market_gate: pd.Series | None = None,
+    exec_lag: int = EXEC_LAG_DAYS,
 ) -> dict:
-    """Close-to-close simulation. The weight decided at day t-1's close
-    (month signal in force + that day's disparity) earns day t's return.
-    Cash earns nothing. Price index only (no dividends)."""
+    """Close-to-close simulation. The weight decided at a day's close (month
+    signal in force + that day's disparity) is traded `exec_lag` days later
+    (default: next day's close — a month-end close is only known after the
+    market closes). Cash earns nothing. Price index only (no dividends)."""
     data = add_disparity(daily).reset_index(drop=True)
     # Treat every completed month in the data as confirmed for history.
     last_date = data["Date"].iloc[-1]
@@ -645,8 +704,8 @@ def run_backtest(
         raise ValueError("not enough history to backtest")
     start = int(np.argmax(valid.values))
 
-    closes = data["Close"].to_numpy()
-    disp = data["Disparity"].to_numpy()
+    closes = data["Close"].to_numpy(dtype="float64")
+    disp = data["Disparity"].to_numpy(dtype="float64")
     base_w = base_sig.map(SIGNAL_WEIGHT).to_numpy(dtype="float64")
 
     gate = None
@@ -654,31 +713,9 @@ def run_backtest(
         dates = data["Date"]
         gate = market_gate.reindex(market_gate.index.union(dates)).ffill().reindex(dates).to_numpy(dtype="float64")
 
-    n = len(data)
-    weights = np.full(n, np.nan)
-    nav_sys = np.full(n, np.nan)
-    nav_hold = np.full(n, np.nan)
-    nav_sys[start] = nav_hold[start] = 1.0
-    prev_w = base_w[start]
-    if gate is not None and not np.isnan(gate[start]):
-        prev_w = min(prev_w, gate[start])
-    weights[start] = prev_w
-    for t in range(start + 1, n):
-        ret = closes[t] / closes[t - 1] - 1
-        d = disp[t - 1]
-        w = base_w[t - 1]
-        if dev_threshold is not None and not np.isnan(d) and d >= dev_threshold:
-            w = max(w - 0.5, 0.0)
-        if gate is not None and not np.isnan(gate[t - 1]):
-            w = min(w, gate[t - 1])
-        cost = abs(w - prev_w) * trade_cost
-        nav_sys[t] = nav_sys[t - 1] * (1 + w * ret - cost)
-        nav_hold[t] = nav_hold[t - 1] * (1 + ret)
-        weights[t - 1] = w
-        prev_w = w
-    weights[n - 1] = overlay_weight(base_w[n - 1], disp[n - 1], dev_threshold)
-    if gate is not None and not np.isnan(gate[n - 1]):
-        weights[n - 1] = min(weights[n - 1], gate[n - 1])
+    weights = _decided_weights(base_w, disp, gate, dev_threshold)
+    weights[:start] = np.nan
+    nav_sys, nav_hold = _simulate(closes, weights, start, trade_cost, exec_lag)
 
     curve = pd.DataFrame({
         "Date": data["Date"],
@@ -705,3 +742,113 @@ def _stats(nav: pd.Series, years: float) -> dict:
     mdd = float((nav / nav.cummax() - 1).min())
     cagr = final ** (1 / years) - 1 if years > 0 and final > 0 else float("nan")
     return {"total": final - 1, "cagr": cagr, "mdd": mdd}
+
+
+# ── Decision-day range ─────────────────────────────────────────────────────────
+def decision_day_range(
+    daily: pd.DataFrame,
+    dev_threshold: float | None = DEV_THRESHOLD,
+    trade_cost: float = TRADE_COST,
+    exec_lag: int = EXEC_LAG_DAYS,
+    block: int = LUCK_BLOCK_DAYS,
+) -> dict:
+    """How much the result depends on *which day* the monthly decision is made.
+
+    Re-runs the same rule with calendar months replaced by `block`-trading-day
+    periods ending on each of the `block` possible offsets, over the same window
+    as run_backtest. A headline that sits at the top of this range owes part of
+    its result to the choice of decision day (Hoffstein, Faber & Braun)."""
+    data = add_disparity(daily).reset_index(drop=True)
+    ref = run_backtest(daily, dev_threshold, trade_cost=trade_cost, exec_lag=exec_lag)
+    common_start = int(data.index[data["Date"] == ref["start"]][0])
+    closes = data["Close"].to_numpy(dtype="float64")
+    disp = data["Disparity"].to_numpy(dtype="float64")
+    dates = data["Date"]
+    n = len(data)
+
+    cagrs, mdds = [], []
+    for offset in range(block):
+        ends = np.arange(offset, n, block)
+        end_closes = pd.Series(closes[ends])
+        ma5 = end_closes.rolling(MA_SHORT_MONTHS, min_periods=MA_SHORT_MONTHS).mean().to_numpy()
+        ma10 = end_closes.rolling(MA_LONG_MONTHS, min_periods=MA_LONG_MONTHS).mean().to_numpy()
+        ec = end_closes.to_numpy()
+        sig = np.where(np.isnan(ma10), np.nan,
+                       np.where((ec >= ma5) & (ec >= ma10), 1.0,
+                                np.where((ec >= ma5) | (ec >= ma10), 0.5, 0.0)))
+        base_w = np.full(n, np.nan)
+        base_w[ends] = sig
+        base_w = pd.Series(base_w).ffill().to_numpy()
+        valid = ~np.isnan(base_w) & ~np.isnan(disp)
+        if not valid.any():
+            continue
+        start = max(common_start, int(np.argmax(valid)))
+        decided = _decided_weights(base_w, disp, None, dev_threshold)
+        nav, _ = _simulate(closes, decided, start, trade_cost, exec_lag)
+        curve = pd.Series(nav[start:])
+        years = (dates.iloc[-1] - dates.iloc[start]).days / 365.25
+        stats = _stats(curve, years)
+        cagrs.append(stats["cagr"])
+        mdds.append(stats["mdd"])
+    if not cagrs:
+        raise ValueError("not enough history for the decision-day range")
+    return {
+        "runs": len(cagrs),
+        "cagr_min": float(np.min(cagrs)), "cagr_median": float(np.median(cagrs)), "cagr_max": float(np.max(cagrs)),
+        "mdd_worst": float(np.min(mdds)), "mdd_best": float(np.max(mdds)),
+        "start": ref["start"],
+    }
+
+
+# ── Daily helper readings ──────────────────────────────────────────────────────
+@dataclass
+class DailyView:
+    """Readings that move every day, shown beside the monthly rule. They do not
+    change the weight; they show between month-ends what the month-end close
+    will later confirm (or not)."""
+    last_date: pd.Timestamp
+    last_close: float
+    ma_short: float | None          # 105-day average (~5 months)
+    ma_long: float | None           # 210-day average (~10 months)
+    trend: str | None               # same classes as the monthly rule, on daily averages
+    momentum: list[tuple[int, float | None]]   # (trading days, % change)
+    mom_up: int                     # how many of the horizons are up
+    mom_total: int                  # how many horizons have data
+    vol: float | None               # last 20 days, annualised %
+    vol_normal: float | None        # median 1-year volatility over the history, %
+
+    @property
+    def dist_short(self) -> float | None:
+        return None if not self.ma_short else (self.last_close / self.ma_short - 1) * 100
+
+    @property
+    def dist_long(self) -> float | None:
+        return None if not self.ma_long else (self.last_close / self.ma_long - 1) * 100
+
+    @property
+    def vol_ratio(self) -> float | None:
+        return None if not self.vol or not self.vol_normal else self.vol / self.vol_normal
+
+
+def daily_view(daily: pd.DataFrame) -> DailyView:
+    close = daily["Close"].astype("float64").reset_index(drop=True)
+    last = float(close.iloc[-1])
+    ma = lambda window: float(close.iloc[-window:].mean()) if len(close) >= window else None
+    ma_short, ma_long = ma(DAILY_MA_SHORT), ma(DAILY_MA_LONG)
+    trend = _classify(last, ma_short, ma_long) if ma_short and ma_long else None
+
+    momentum = [(days, (last / float(close.iloc[-1 - days]) - 1) * 100 if len(close) > days else None)
+                for days in MOMENTUM_DAYS]
+    known = [pct for _, pct in momentum if pct is not None]
+
+    rets = close.pct_change()
+    vol = float(rets.iloc[-VOL_DAYS:].std() * np.sqrt(252) * 100) if len(rets) > VOL_DAYS else None
+    yearly = rets.rolling(VOL_NORMAL_DAYS, min_periods=VOL_NORMAL_DAYS).std().dropna()
+    vol_normal = float(yearly.median() * np.sqrt(252) * 100) if not yearly.empty else None
+
+    return DailyView(
+        last_date=pd.Timestamp(daily["Date"].iloc[-1]), last_close=last,
+        ma_short=ma_short, ma_long=ma_long, trend=trend,
+        momentum=momentum, mom_up=sum(1 for pct in known if pct > 0), mom_total=len(known),
+        vol=vol, vol_normal=vol_normal,
+    )
