@@ -1,0 +1,50 @@
+"""PMI backdrop: parsing, merging, index-vs-PMI frame, lead/lag. Run: python -m pytest tests/test_korea_pmi.py"""
+import sys
+from pathlib import Path
+
+import numpy as np
+import pandas as pd
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT))
+import korea_signal_engine as eng  # noqa: E402
+
+
+def test_bundled_file_parses():
+    pmi = eng.parse_pmi_csv((ROOT / "ism_pmi.csv").read_text(encoding="utf-8"))
+    assert pmi.index.freqstr.startswith("M") and pmi.index.is_monotonic_increasing
+    assert pmi.between(25, 80).all() and len(pmi) > 900
+
+
+def test_source_format_parses_and_merges():
+    src = eng.parse_pmi_csv("Date,PMI,New Orders\n2026-09-01,54.5,55\n2026-10-01,56.0,57\n")
+    bundled = eng.parse_pmi_csv("month,pmi\n2026-08,54.6\n2026-10,55.5\n")
+    merged = eng.merge_pmi(src, bundled)
+    assert list(merged.index.astype(str)) == ["2026-08", "2026-09", "2026-10"]
+    assert merged[pd.Period("2026-10", "M")] == 56.0          # the source wins
+    assert eng.merge_pmi(None, bundled).equals(bundled)
+
+
+def test_index_vs_pmi_yearly_change():
+    dates = pd.bdate_range("2004-01-01", "2008-12-31")
+    daily = pd.DataFrame({"Date": dates, "Close": 100 * 1.10 ** ((dates - dates[0]).days / 365.25)})
+    pmi = pd.Series(52.0, index=pd.period_range("2005-01", "2008-10", freq="M"))
+    frame = eng.index_vs_pmi(daily, pmi)
+    assert frame["Month"].iloc[0] == pd.Period("2005-01", "M")
+    assert np.allclose(frame["yoy"], 10.0, atol=0.6)            # a steady +10%/yr riser
+    assert frame["pmi"].isna().sum() == 2                        # Nov, Dec 2008 not released yet
+
+
+def test_lead_lag_finds_who_moves_first():
+    months = pd.period_range("2005-01", periods=200, freq="M")
+    wave = np.sin(np.arange(206) / 7)
+    pmi = pd.Series(50 + 5 * wave[:200], index=months)
+    frame = pd.DataFrame({"Month": months, "yoy": 20 * wave[3:203], "pmi": pmi.to_numpy()})   # index = PMI 3 months early
+    lag, corr = eng.lead_lag(frame)
+    assert lag == 3 and corr > 0.99
+
+
+def test_lead_lag_needs_history():
+    frame = pd.DataFrame({"Month": pd.period_range("2020-01", periods=10, freq="M"),
+                          "yoy": np.arange(10.0), "pmi": np.arange(10.0)})
+    assert eng.lead_lag(frame) is None

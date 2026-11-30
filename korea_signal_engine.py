@@ -852,3 +852,55 @@ def daily_view(daily: pd.DataFrame) -> DailyView:
         momentum=momentum, mom_up=sum(1 for pct in known if pct > 0), mom_total=len(known),
         vol=vol, vol_normal=vol_normal,
     )
+
+
+# ── Business-cycle backdrop: US ISM manufacturing PMI (reference only) ─────────
+# Not part of the rule. Checked 2005~2026 (next-day trades, costs): adding PMI to
+# the month-end rule (avoid when < 50, contrarian when < 50, cut when falling) did
+# not improve KOSPI or KOSDAQ, because KOSPI tends to move 1-3 months before PMI.
+PMI_URL = "https://raw.githubusercontent.com/Mo-Heidari1/macro-dashboard/main/data/ism/ism_history.csv"
+PMI_MAX_LAG = 6
+
+
+def parse_pmi_csv(text: str) -> pd.Series:
+    """Month -> PMI from either the bundled file (month,pmi) or the source (Date,PMI,...)."""
+    frame = pd.read_csv(pd.io.common.StringIO(text))
+    month_col = "month" if "month" in frame.columns else "Date"
+    value_col = "pmi" if "pmi" in frame.columns else "PMI"
+    frame = frame[[month_col, value_col]].dropna()
+    months = pd.PeriodIndex(frame[month_col].astype(str).str[:7], freq="M")
+    series = pd.Series(pd.to_numeric(frame[value_col], errors="coerce").to_numpy(), index=months).dropna()
+    return series[~series.index.duplicated(keep="last")].sort_index()
+
+
+def merge_pmi(primary: pd.Series | None, fallback: pd.Series) -> pd.Series:
+    """Source values win; months only in the bundled copy are kept."""
+    if primary is None or primary.empty:
+        return fallback.sort_index()
+    return primary.combine_first(fallback).sort_index()
+
+
+def index_vs_pmi(daily: pd.DataFrame, pmi: pd.Series, start: str = "2005-01") -> pd.DataFrame:
+    """Month, index 1-year change (%) at month-end, PMI of that month (NaN until released)."""
+    data = daily[["Date", "Close"]].copy()
+    data["Month"] = data["Date"].dt.to_period("M")
+    month_end = data.groupby("Month")["Close"].last()
+    yoy = (month_end / month_end.shift(12) - 1) * 100
+    frame = pd.DataFrame({"yoy": yoy, "pmi": pmi.reindex(yoy.index)})
+    frame = frame[frame.index >= pd.Period(start, "M")].dropna(subset=["yoy"])
+    return frame.rename_axis("Month").reset_index()
+
+
+def lead_lag(frame: pd.DataFrame, max_lag: int = PMI_MAX_LAG) -> tuple[int, float] | None:
+    """(lag, correlation) where the index's 1-year change lines up best with PMI
+    `lag` months later. lag > 0 means the index moved first."""
+    both = frame.dropna(subset=["yoy", "pmi"]).set_index("Month")
+    if len(both) < 36:
+        return None
+    best = None
+    for lag in range(-max_lag, max_lag + 1):
+        later = both["pmi"].reindex(both.index + lag).to_numpy()
+        corr = pd.Series(both["yoy"].to_numpy()).corr(pd.Series(later))
+        if pd.notna(corr) and (best is None or corr > best[1]):
+            best = (lag, float(corr))
+    return best

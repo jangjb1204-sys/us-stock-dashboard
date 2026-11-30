@@ -27,6 +27,8 @@ CACHE_TTL_SECONDS = 60 * 60 * 3
 STOCK_COST = 0.003   # stocks pay the sell tax on top of commission; ETFs and indexes use engine.TRADE_COST
 LISTING_PATH = Path(__file__).resolve().parent / "korea_stock_list.csv"
 ETF_LIST_PATH = Path(__file__).resolve().parent / "korea_etf_list.csv"
+PMI_PATH = Path(__file__).resolve().parent / "ism_pmi.csv"   # bundled copy; the source is refreshed daily on top
+PMI_COLOR = "#E0A43A"
 
 # Allocation levels as greys (Tesla-style monochrome): brighter = more stock.
 SIGNAL_COLOR = {"green": ui.LEVEL_FULL, "yellow": ui.LEVEL_HALF, "red": ui.LEVEL_NONE}
@@ -162,6 +164,21 @@ def load_backtests(symbol: str, start_year: int, day_key: str, gate_key: str | N
         "filtered": bool(gate_key),
         "luck": luck,
     }
+
+
+@st.cache_data(show_spinner=False, ttl=60 * 60 * 24)
+def load_pmi(day_key: str) -> tuple[pd.Series, bool]:
+    """US ISM manufacturing PMI by month, as (series, source_live). The public
+    source is merged over the copy shipped in the repo; the copy alone is used
+    when the source can't be reached."""
+    bundled = engine.parse_pmi_csv(PMI_PATH.read_text(encoding="utf-8"))
+    try:
+        resp = requests.get(engine.PMI_URL, headers={"User-Agent": "30s-tech-j-streamlit"}, timeout=12)
+        resp.raise_for_status()
+        resp.encoding = "utf-8"
+        return engine.merge_pmi(engine.parse_pmi_csv(resp.text), bundled), True
+    except Exception:
+        return bundled, False
 
 
 kr_list_component = components.declare_component(
@@ -517,6 +534,69 @@ def render_daily(view: engine.DailyView, status: engine.IndexStatus) -> None:
           {body}{note}
         </div>
     """)
+
+
+def build_pmi_chart(frame: pd.DataFrame, label: str) -> go.Figure:
+    """Index 1-year change (left) and US manufacturing PMI (right), monthly."""
+    x = frame["Month"].dt.to_timestamp(how="end").dt.normalize()
+    fig = make_subplots(specs=[[{"secondary_y": True}]])
+    fig.add_trace(go.Scatter(x=x, y=frame["yoy"], name=f"{label} 1년 등락률", mode="lines",
+                             line={"color": MA5_COLOR, "width": 1.8},
+                             hovertemplate=f"{label} 1년 %{{y:+.0f}}%<extra></extra>"), secondary_y=False)
+    fig.add_trace(go.Scatter(x=x, y=frame["pmi"], name="미국 제조업 PMI", mode="lines", connectgaps=False,
+                             line={"color": PMI_COLOR, "width": 1.8},
+                             hovertemplate="PMI %{y:.1f}<extra></extra>"), secondary_y=True)
+    fig.add_hline(y=0, line={"color": "rgba(76,141,240,0.35)", "width": 1}, secondary_y=False)
+    fig.add_hline(y=50, line={"color": "rgba(224,164,58,0.55)", "width": 1, "dash": "dash"}, secondary_y=True)
+    _style(fig, 300)
+    fig.update_layout(margin={"l": 6, "r": 6, "t": 34, "b": 22})
+    fig.update_xaxes(showgrid=False, tickformat="%Y", nticks=6)
+    # Line the two centres up (index 0% = PMI 50) so a turn in one sits next to a turn in the other.
+    left = float(frame["yoy"].abs().max()) * 1.08 or 1.0
+    right = float((frame["pmi"] - 50).abs().max()) * 1.08 or 1.0
+    step = 100 if left > 150 else (50 if left > 70 else 25)
+    ticks = list(range(-int(left // step) * step, int(left) + 1, step))
+    fig.update_yaxes(range=[-left, left], tickvals=ticks, ticktext=[f"{v:+d}%" if v else "0%" for v in ticks],
+                     secondary_y=False, tickfont={"color": "rgba(76,141,240,0.85)", "size": 10})
+    fig.update_yaxes(range=[50 - right, 50 + right], tickvals=[40, 45, 50, 55, 60], showgrid=False,
+                     secondary_y=True, tickfont={"color": "rgba(224,164,58,0.9)", "size": 10})
+    return fig
+
+
+def josa(word: str, with_final: str, without_final: str) -> str:
+    """Korean particle after a word: 코스피가 / 코스닥이, 코스피와 / 코스닥과."""
+    last = word[-1] if word else ""
+    has_final = "가" <= last <= "힣" and (ord(last) - 0xAC00) % 28 != 0
+    return word + (with_final if has_final else without_final)
+
+
+def render_pmi(status: engine.IndexStatus, daily: pd.DataFrame, day_key: str) -> None:
+    """Business-cycle backdrop for an index. Reference only: never changes the weight."""
+    try:
+        pmi, live = load_pmi(day_key)
+        frame = engine.index_vs_pmi(daily, pmi)
+    except Exception:
+        return
+    if frame["pmi"].notna().sum() < 36:
+        return
+    label = status.label
+    lag = engine.lead_lag(frame)
+    latest = frame.dropna(subset=["pmi"]).iloc[-1]
+    md("<div class='kr-section'>경기 배경 · 미국 제조업 PMI</div>")
+    lead = ""
+    if lag and lag[0] > 0:
+        lead = (f"{josa(label, '이', '가')} PMI보다 <b>약 {lag[0]}개월 먼저</b> 움직였습니다 "
+                f"(같이 움직이는 정도 {lag[1]:.2f}). PMI가 나빠졌다고 나올 땐 주가가 이미 빠진 뒤인 경우가 많습니다.")
+    elif lag:
+        lead = f"{josa(label, '과', '와')} PMI가 같이 움직이는 정도 {lag[1]:.2f} (어긋남 {lag[0]:+d}개월)."
+    md(f"<div class='tj-caption' style='margin:-.1rem 0 .3rem'>PMI 50 위 = 미국 제조업 확장, 아래 = 위축 · "
+       f"최근 발표 {latest['Month'].year}년 {latest['Month'].month}월 <b>{latest['pmi']:.1f}</b> · 그달 {label} 1년 등락 {fmt_pct(latest['yoy'], 0)}"
+       f"<br>{lead}<br>두 선의 가운데(0% · 50)를 맞춰 그렸습니다.</div>")
+    st.plotly_chart(build_pmi_chart(frame, label), use_container_width=True, config=PLOT_CONFIG, key="kr_pmi")
+    stale = "" if live else " · 원본 연결 실패, 저장본 표시"
+    md("<div class='tj-caption' style='margin-top:-.2rem'>참고용 · 비중 규칙에는 쓰지 않음: 2005~2026 검증에서 PMI를 규칙에 더하면 "
+       "(50 미만 회피·역발상·하락 시 감축 모두) 코스피·코스닥 성과가 좋아지지 않았습니다 · "
+       f"자료: ISM Report On Business (집계 github.com/Mo-Heidari1/macro-dashboard){stale}</div>")
 
 
 def render_rule() -> None:
@@ -992,3 +1072,5 @@ def render_upper(statuses: dict, dailies: dict, monthly_by_key: dict, keys: list
         pass
 
     render_charts(status, daily, monthly, digits, today)
+    if not target.is_stock:
+        render_pmi(status, daily, day_key)
