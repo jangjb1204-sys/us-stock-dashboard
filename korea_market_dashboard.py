@@ -91,6 +91,7 @@ div[data-testid="stColumn"]:has([class*="st-key-kr_card_"]):hover .kr-panel:not(
 .kr-dsec + .kr-dsec {{ margin-top:1.2rem; }}
 .kr-dsec .lab {{ color:{ui.MUTED}; font-size:12px; font-weight:560; letter-spacing:.03em; }}
 .kr-dsec .say {{ margin:.3rem 0 .75rem; color:{ui.TEXT}; font-size:.98rem; font-weight:620; line-height:1.4; }}
+.kr-dsec .help {{ margin:.25rem 0 0; color:rgba(255,255,255,.5); font-size:.8rem; line-height:1.5; }}
 .kr-dsec .say small {{ color:rgba(255,255,255,.56); font-size:.82rem; font-weight:500; }}
 .kr-daily .foot {{ margin-top:.5rem; color:rgba(255,255,255,.56); font-size:.8rem; font-variant-numeric:tabular-nums; line-height:1.5; }}
 .kr-key {{ display:flex; flex-wrap:wrap; gap:4px 14px; color:rgba(255,255,255,.62); font-size:.78rem; }}
@@ -586,6 +587,18 @@ def momentum_html(momentum: list[tuple[int, float | None]], bar_px: int = 92) ->
             f"<div class='kr-mom-x'>{''.join(xs)}</div>")
 
 
+def momentum_sentence(up: int, total: int) -> str:
+    """'4개 기간 중 1개만 이익 → 대체로 하락 흐름' style line."""
+    if total == 0:
+        return "데이터 부족"
+    share = up / total
+    mood = ("모든 기간 이익 → 강한 상승 흐름" if share == 1 else
+            "대체로 상승 흐름" if share > 0.5 else
+            "엇갈림" if share == 0.5 else
+            "모든 기간 손실 → 강한 하락 흐름" if share == 0 else "대체로 하락 흐름")
+    return f"{total}개 기간 중 {up}개 이익 → {mood}" if 0 < share < 1 and share != 0.5 else f"{total}개 기간 중 {up}개 이익 · {mood}"
+
+
 def vol_zone(ratio: float) -> str:
     for edge, name in VOL_ZONES:
         if ratio < edge:
@@ -623,7 +636,8 @@ def render_daily(view: engine.DailyView, status: engine.IndexStatus, daily: pd.D
     key = ("<div class='kr-key'><span><i style='background:{c}'></i>종가</span>"
            "<span><i style='background:{s}'></i>105일선</span><span><i style='background:{l}'></i>210일선</span></div>"
            ).format(c=CLOSE_COLOR, s=MA5_COLOR, l=MA10_COLOR)
-    md(f"<div class='kr-daily top'>{head}<div class='kr-dsec'><div class='lab'>추세 · 105·210일 평균선</div>"
+    md(f"<div class='kr-daily top'>{head}<div class='kr-dsec'><div class='lab'>① 추세 · 오르는 중인가, 내리는 중인가</div>"
+       f"<div class='help'>{subject}가 최근 약 5개월(105일)·10개월(210일) 평균 가격보다 위면 상승 추세, 아래면 하락 추세</div>"
        f"<div class='say'>{trend_sentence(view, subject)}</div>{key if frame is not None else ''}</div></div>")
     if frame is not None:
         st.plotly_chart(build_trend_chart(frame, digits), use_container_width=True, config=PLOT_CONFIG,
@@ -636,20 +650,24 @@ def render_daily(view: engine.DailyView, status: engine.IndexStatus, daily: pd.D
 
     # 2) momentum: 1, 3, 6, 12-month change
     if view.mom_total:
-        parts.append(f"<div class='kr-dsec'><div class='lab'>흐름 · 1·3·6·12개월 전 대비</div>"
-                     f"<div class='say'>{view.mom_total}개 기간 중 {view.mom_up}개 상승</div>"
+        parts.append(f"<div class='kr-dsec'><div class='lab'>② 기간별 수익률 · 그때 샀다면 지금 이익일까</div>"
+                     f"<div class='help'>막대 하나 = 1·3·6·12개월 전에 샀다면 지금 수익률. 위로 뻗으면 이익, 아래로 뻗으면 손실</div>"
+                     f"<div class='say'>{momentum_sentence(view.mom_up, view.mom_total)}</div>"
                      f"{momentum_html(view.momentum)}</div>")
 
     # 3) swing: last 20 days against the usual year
     ratio = view.vol_ratio
     if ratio is None:
-        parts.append("<div class='kr-dsec'><div class='lab'>출렁임 · 최근 20일</div><div class='say'>데이터 부족</div></div>")
+        parts.append("<div class='kr-dsec'><div class='lab'>③ 흔들림 · 요즘 하루하루 얼마나 크게 움직이나</div><div class='say'>데이터 부족</div></div>")
     else:
         zone = vol_zone(ratio)
         say = "평소 수준" if zone == "평소" else f"평소의 {ratio:.1f}배 · {zone}"
-        parts.append(f"<div class='kr-dsec'><div class='lab'>출렁임 · 최근 20일</div><div class='say'>{say}</div>"
+        day_now, day_usual = view.vol / 252 ** 0.5, view.vol_normal / 252 ** 0.5
+        parts.append(f"<div class='kr-dsec'><div class='lab'>③ 흔들림 · 요즘 하루하루 얼마나 크게 움직이나</div>"
+                     f"<div class='help'>1배 = 평소. 평소보다 크게 흔들릴 때 큰 손실이 몰리는 경향이 있습니다</div>"
+                     f"<div class='say'>{say}</div>"
                      f"{vol_gauge_html(ratio)}"
-                     f"<div class='foot'>최근 20일 연 {view.vol:.0f}% vs 평소 {view.vol_normal:.0f}% (지난 1년 변동성의 중간값)</div></div>")
+                     f"<div class='foot'>요즘 하루 평균 ±{day_now:.1f}% 움직임 · 평소는 ±{day_usual:.1f}% (최근 20일 vs 지난 1년 중간값)</div></div>")
 
     note = ""
     if view.trend:
@@ -687,8 +705,8 @@ def render_rule() -> None:
             월말 판정 사이에도 흐름이 보이도록 매일 갱신합니다.<br>
             · 추세: 105·210거래일 평균(≈5·10개월선의 일간판)으로 같은 규칙을 매일 적용했을 때의 비중.
             일간 신호는 헛신호가 더 많아 판정 대신 경고로만 씁니다.<br>
-            · 흐름: 1·3·6·12개월 수익률 중 플러스인 개수. 여러 기간을 함께 보면 한 기간보다 잡음이 적습니다(Levine·Pedersen 2016).<br>
-            · 출렁임: 최근 20일 변동성 ÷ 평소(1년 변동성 중앙값). 변동성이 클 때 큰 손실이 몰립니다(Moreira·Muir 2017 · Harvey 외 2018).<br>
+            · 기간별 수익률: 1·3·6·12개월 전에 샀다면 지금 이익인지, 이익인 기간의 개수. 여러 기간을 함께 보면 한 기간보다 잡음이 적습니다(Levine·Pedersen 2016).<br>
+            · 흔들림: 최근 20일 변동성 ÷ 평소(1년 변동성 중앙값). 변동성이 클 때 큰 손실이 몰립니다(Moreira·Muir 2017 · Harvey 외 2018).<br>
             · 매일 기준과 월 비중이 다르면 위에 '회복' 또는 '하락 경고'로 표시합니다.<br><br>
             <b>시장 필터 (개별 종목)</b><br>
             종목의 비중은 그 종목이 속한 시장(코스피 또는 코스닥)의 비중을 넘지 않습니다. 지수가 50%면 종목도 최대 50%,
