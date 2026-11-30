@@ -555,17 +555,22 @@ def next_step_text(status: engine.IndexStatus) -> str:
     return f"50%로 내려가는 선까지 <b>{up(green)}</b>"
 
 
-def weather_card(status: engine.IndexStatus, selected: bool) -> str:
+def weather_card(status: engine.IndexStatus, selected: bool, tag: str = "", anchor: bool = False) -> str:
     nxt = month_label(status.confirmed_month + 1)
     live = month_label(status.last_date.to_period("M") + 1)
     heat = " · <b>과열</b>" if status.overlay_active else ""
     proj = ""
     if not status.just_confirmed:
         proj = f"{live} 예상 {weight_text(engine.SIGNAL_WEIGHT[status.live_signal])} · "
-    return (f"<div class='kr-wcard{' sel' if selected else ''}'>"
-            f"<div class='n'><span>{escape(status.label)}</span><span>{nxt} 비중</span></div>"
+    cap = ""
+    if status.uncapped_weight is not None and status.final_weight < status.uncapped_weight:
+        cap = (f"<br>{escape(status.market_label or '지수')}가 {weight_text(status.market_weight)}라 이 종목도 "
+               f"{weight_text(status.final_weight)} (자체 신호 {weight_text(status.uncapped_weight)})")
+    name = escape(status.label) + (f" · {escape(tag)}" if tag else "")
+    return (f"<div class='kr-wcard{' sel' if selected else ''}'{' id=\'kr-detail\'' if anchor else ''}>"
+            f"<div class='n'><span>{name}</span><span>{nxt} 비중</span></div>"
             f"<div class='w'>{weight_text(status.final_weight)}<small>{'현금' if status.final_weight == 0 else '주식'}</small></div>"
-            f"<div class='g'>{proj}{next_step_text(status)}{heat}</div></div>")
+            f"<div class='g'>{proj}{next_step_text(status)}{heat}{cap}</div></div>")
 
 
 def risk_line(risks: dict) -> str:
@@ -584,6 +589,18 @@ def risk_line(risks: dict) -> str:
                 f"(평소 {ref['base_drop']:.0f}%) · 꼭 떨어진다는 뜻은 아님")
     tone = " hot" if worst >= engine.RISK_HIGH else ""
     return f"<div class='kr-risk{tone}'>⚠ 흔들림 평소 대비 {parts}{fact}</div>"
+
+
+def stock_risk_line(risk: dict | None) -> str:
+    if not risk:
+        return ""
+    if risk["ratio"] < 1.3:
+        return f"<div class='kr-risk'>흔들림 평소 수준 · 평소의 {risk['ratio']:.1f}배</div>"
+    fact = ""
+    if risk["ratio"] >= engine.RISK_HIGH and risk.get("hot_drop") is not None and risk["hot_days"] >= 20:
+        fact = (f" · 과거 이럴 때 {risk['hot_drop']:.0f}%가 3개월 안에 10%↓ (평소 {risk['base_drop']:.0f}%)")
+    tone = " hot" if risk["ratio"] >= engine.RISK_HIGH else ""
+    return f"<div class='kr-risk{tone}'>⚠ 흔들림 평소의 <b>{risk['ratio']:.1f}배</b>{fact}</div>"
 
 
 def theme_summary(data: pd.DataFrame, sectors: dict | None = None, top: int = 8) -> pd.DataFrame:
@@ -993,6 +1010,15 @@ def bt_years_note(r) -> str:
     return f" · {float(years):.0f}년" if years is not None and pd.notna(years) and float(years) >= 3 else ""
 
 
+def etf_kind_label(r) -> str:
+    """Own-price ETFs: Korean ones carry the index filter (mkt_label), overseas ones don't."""
+    kind = getattr(r, "kind", "")
+    if kind == "own":
+        mkt = getattr(r, "mkt_label", None)
+        return "국내 섹터" if isinstance(mkt, str) and mkt else "섹터·해외"
+    return ETF_KIND_LABEL.get(kind, "")
+
+
 def top100_row(r, sectors: dict | None = None) -> dict:
     """One list row as plain values for kr_list_component."""
     ok = r.status == "ok"
@@ -1026,6 +1052,7 @@ def top100_row(r, sectors: dict | None = None) -> dict:
         "hot": bool(ok and str(r.overheated).lower() == "true"),
         "note": str(note) if isinstance(note, str) and note else "",
         "sector": sector,
+        "kind_label": etf_kind_label(r) if isinstance(kind, str) else "",
         "bt": bt_lines(r) if ok else [],
         **line_fields(r, ok),
     }
@@ -1056,11 +1083,8 @@ def render_top100() -> None:
         return
     day = pd.Timestamp(data["date"].iloc[0])
     this_m, next_m = (day.to_period("M")), (day.to_period("M") + 1)
-    scope = "" if kind == "stock" else "<br>채권·금리형 제외 · 지수형은 지수 신호 · 레버리지는 100%일 때만"
     universe = "거래대금 상위 100 주식" if kind == "stock" else "거래대금 상위 30 ETF"
-    filt = " · 지수 비중을 넘지 않게 제한" if kind == "stock" else ""
-    md(f"<div class='tj-caption' style='margin:-.1rem 0 .9rem'>{ui.kdate(day)} 종가 · {universe} 중 {next_m.month}월 예상 100% · 과열 아님"
-       f"{filt} · 누르면 상세 · 매수 추천 아님{scope}</div>")
+    md(f"<div class='tj-caption' style='margin:-.1rem 0 .7rem'>{ui.kdate(day)} 종가 · {universe} 중 {next_m.month}월 예상 100% · 누르면 상세</div>")
     ok = data[data["status"] == "ok"].copy()
     hot_mask = ok["overheated"].astype(str).str.lower().eq("true") if "overheated" in ok else pd.Series(False, index=ok.index)
     # Candidates: projected 100% next month and not overheated; upgrades first,
@@ -1109,8 +1133,9 @@ def market_filter_reason(ok: pd.DataFrame, hot_mask: pd.Series) -> str:
         return ""
     state = stocks.drop_duplicates("mkt_label").set_index("mkt_label")["mkt_next"]
     parts = " · ".join(f"{name} {weight_text(float(w))}" for name, w in state.items())
-    return (f"<br>지수 신호가 100%가 아니라 종목도 100%가 될 수 없습니다 ({parts} 예상). "
-            f"시장 필터를 쓰지 않으면 {before}개입니다.")
+    return (f"<br>{parts} 예상이라 종목도 100%가 될 수 없습니다 (필터를 빼면 {before}개). "
+            f"과거 지수가 0%일 때 혼자 100%였던 종목은 다음 달 평균 -0.5%로, 전체 평균 +1.1%보다 나빴습니다 "
+            f"(무작위 193종목 2004~2026).")
 
 
 def render_unrated(data: pd.DataFrame) -> None:
@@ -1341,14 +1366,13 @@ def render_upper(statuses: dict, dailies: dict, monthly_by_key: dict, keys: list
     gate_key = target.market if target.is_stock and target.market in statuses else None
     if gate_key:   # same market filter as the list, so a name looks the same in both places
         target = replace(target, status=engine.cap_to_market(target.status, statuses[gate_key]))
-    md("<div class='kr-panels single'>" + index_panel(target.status, market_text(target.market), selected=True) + "</div>")
-    md("<div class='tj-caption' style='margin:.2rem 0 0'>규칙은 지수 기준으로 검증 · 개별 종목은 참고용</div>")
     status, daily, monthly = target.status, target.daily, target.monthly
-    render_detail(status, today, "")
+    md(weather_card(status, selected=True, tag=market_text(target.market), anchor=True))
     try:
-        render_risk(daily, status, target.is_stock)
+        md(stock_risk_line(engine.swing_risk(daily)))
     except Exception:
         pass
+    md("<div style='height:.6rem'></div>")
     render_charts(status, daily, monthly, price_digits(status.key), today)
     return True
 
