@@ -10,9 +10,9 @@
       font-family: -apple-system, BlinkMacSystemFont, "Inter", "Pretendard", "Apple SD Gothic Neo", "Malgun Gothic", sans-serif;
       -webkit-font-smoothing: antialiased; font-variant-numeric: tabular-nums; }
     * { box-sizing: border-box; }
-    .head, .row { display: grid; grid-template-columns: 40px minmax(0, 2.2fr) 1.1fr .9fr 1.1fr .7fr; align-items: center; column-gap: 12px; padding: 10px 4px; }
-    .head { color: rgba(255,255,255,.48); font-size: 12px; font-weight: 560; letter-spacing: .03em; border-bottom: 1px solid rgba(255,255,255,.07); }
-    .row { color: rgba(255,255,255,.82); font-size: .88rem; border-bottom: 1px solid rgba(255,255,255,.045); cursor: pointer; }
+    .head { display: none; }
+    .row { display: grid; grid-template-columns: minmax(0,1fr) auto; grid-template-areas: "nm chg" "sub w"; row-gap: 3px; column-gap: 12px; align-items: baseline; padding: 11px 2px; }
+    .row { color: rgba(255,255,255,.82); font-size: .9rem; border-bottom: 1px solid rgba(255,255,255,.045); cursor: pointer; }
     .row:hover { background: rgba(255,255,255,.035); }
     .row.active { background: rgba(255,255,255,.06); box-shadow: inset 2px 0 0 #F2F5F8; }
     .row:focus-visible { outline: 1px solid rgba(242,245,248,.6); outline-offset: -1px; }
@@ -41,15 +41,14 @@
     .mix button.on { background: rgba(242,245,248,.82); border-color: rgba(242,245,248,.6); color: #05070B; }
     .mix button.on b { color: #05070B; }
     .lab { display: none; font-style: normal; color: rgba(255,255,255,.4); font-size: .7rem; margin-right: 5px; }
-    @media (max-width: 640px) {
-      .head { display: none; }
-      .row { grid-template-columns: 28px minmax(0,1fr) auto; grid-template-areas: "rk nm val" "rk w nx" "rk dp dp"; row-gap: 4px; padding: 11px 2px; }
-      .rk { grid-area: rk; align-self: start; padding-top: 2px; }
-      .nm { grid-area: nm; } .val { grid-area: val; text-align: right; align-items: flex-end; }
-      .w { grid-area: w; } .w.dim { grid-area: nx; justify-content: flex-end; }
-      .dp { grid-area: dp; }
-      .lab { display: inline; }
-    }
+    .r-nm { grid-area: nm; min-width: 0; color: #F2F5F8; font-weight: 650; font-size: .95rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .r-chg { grid-area: chg; text-align: right; font-weight: 650; }
+    .r-sub { grid-area: sub; min-width: 0; color: rgba(255,255,255,.5); font-size: .78rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .r-w { grid-area: w; text-align: right; color: rgba(255,255,255,.6); font-size: .8rem; white-space: nowrap; }
+    .r-w b { color: #F2F5F8; font-weight: 650; }
+    .new { margin-left: 5px; padding: 1px 6px; border-radius: 5px; background: rgba(110,168,255,.16); color: #A9C8FF; font-size: .68rem; font-weight: 650; }
+    .hot { margin-left: 5px; padding: 1px 6px; border-radius: 5px; background: rgba(255,90,95,.14); color: #F4B3B5; font-size: .68rem; font-weight: 650; }
+    .cap { color: rgba(255,255,255,.42); font-size: .72rem; }
   </style>
 </head>
 <body>
@@ -80,17 +79,19 @@
       const rows = sectorFilter ? all.filter((r) => r.sector === sectorFilter) : all;
       const mixHtml = mix.length ? `<div class="mix"><button data-sector="" class="${sectorFilter ? "" : "on"}">전체<b>${all.length}</b></button>` +
         mix.map((m) => `<button data-sector="${esc(m[0])}" class="${m[0] === sectorFilter ? "on" : ""}">${esc(m[0])}<b>${m[1]}</b></button>`).join("") + `</div>` : "";
-      const html = rows.map((r) => `
+      const html = rows.map((r) => {
+        const sub = [r.sector, r.kind_label, r.value ? `거래대금 ${r.value}` : ""].filter(Boolean).join(" · ");
+        const from = r.w && r.w !== r.n ? `${esc(r.w)} → ` : "";
+        const tag = r.up ? '<span class="new">새로</span>' : (r.w === r.n ? ' <span class="cap">유지</span>' : "");
+        return `
         <div class="row${r.code === args.selected ? " active" : ""}" role="button" tabindex="0" data-code="${esc(r.code)}">
-          <span class="rk">${esc(r.rank)}</span>
-          <span class="nm"><b>${esc(r.name)}</b><small>${esc(r.meta)}</small>${bt(r)}${chips(r)}</span>
-          <span class="val">${esc(r.price)}<small><span class="${esc(r.tone)}">${esc(r.chg)}</span> · ${esc(r.value)}</small>${r.line ? `<small class="line${r.near ? " near" : ""}">${esc(r.line)}</small>` : ""}</span>
-          <span class="w"><em class="lab">이번 달</em>${level(r.w_color)}${esc(r.w)}${r.note ? `<span class="na">${esc(r.note)}</span>` : ""}</span>
-          <span class="w dim"><em class="lab">다음 달</em>${level(r.n_color)}${esc(r.n)}${r.up ? ' <span class="tag">상승 전환</span>' : ""}</span>
-          <span class="dp${r.hot ? " hot" : ""}"><em class="lab">이격도</em>${esc(r.disp)}</span>
-        </div>`).join("");
-      document.getElementById("root").innerHTML = mixHtml +
-        `<div class="head"><span>순위</span><span>종목</span><span>가격 · 100% 선</span><span>${esc(h.w)}</span><span>${esc(h.n)}</span><span>이격도</span></div>${html}`;
+          <span class="r-nm">${esc(r.name)}</span>
+          <span class="r-chg ${esc(r.tone)}">${esc(r.chg)}</span>
+          <span class="r-sub">${esc(sub)}${r.note ? " · " + esc(r.note) : ""}</span>
+          <span class="r-w">${from}<b>${esc(r.n)}</b>${tag}${r.hot ? '<span class="hot">과열</span>' : ""}</span>
+        </div>`;
+      }).join("");
+      document.getElementById("root").innerHTML = mixHtml + html;
       document.querySelectorAll(".mix button").forEach((b) => {
         b.addEventListener("click", () => { sectorFilter = b.dataset.sector || ""; render(lastArgs); });
       });

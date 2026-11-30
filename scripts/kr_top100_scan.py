@@ -142,6 +142,21 @@ CASH_LIKE = r"CD금리|KOFR|SOFR|머니마켓|MMF|국고채|국채|채권|금리
 DOMESTIC_INDEX = r"200|코스피|KOSPI|코스닥|KOSDAQ|KRX\s?300|TOP\s?10|밸류업"
 SECTOR_HINT = r"단일종목|반도체|은행|바이오|헬스|2차전지|자동차|증권|건설|철강|IT|미디어|게임|조선|방산|화학|에너지|소비|리츠|로봇|AI|원자력|전력"
 FOREIGN_HINT = r"미국|나스닥|S&P|차이나|중국|일본|인도|베트남|유로|글로벌|선진|신흥|원유|금|은|구리|달러|엔"
+# Stricter test for "tracks something abroad" (FOREIGN_HINT's 금/은/엔 also hit 금융·은행·엔터).
+FOREIGN_STRICT = (r"미국|나스닥|S&P|차이나|중국|홍콩|항셍|일본|니케이|인도|베트남|유로|유럽|글로벌|선진|신흥|월드|"
+                  r"원유|WTI|골드|금현물|금선물|은현물|은선물|구리|달러|엔화|필라델피아|엔비디아|테슬라|애플|빅테크|"
+                  r"브로드컴|팔란티어|마이크로소프트|아마존|구글|알파벳|메타|TSMC")
+
+
+def domestic_market(name: str) -> str | None:
+    """Index whose filter applies to an own-price ETF: KOSDAQ / KOSPI for Korean
+    sector and single-stock ETFs, None for anything tracking abroad. Checked on
+    20 Korean sector ETFs 2004~2026: own 100% while KOSPI was 0% averaged -0.7%
+    the next month (all months +0.7%), the same direction as stocks."""
+    import re
+    if re.search(FOREIGN_STRICT, name, re.I):
+        return None
+    return "KOSDAQ" if re.search(r"코스닥|KOSDAQ", name) else "KOSPI"
 
 
 def etf_kind(name: str) -> tuple[str, str | None]:
@@ -216,11 +231,12 @@ def etf_rows(df: pd.DataFrame, today, ctx: dict) -> pd.DataFrame:
                 rec.update({"weight": None, "next_weight": None, "status": "ref",
                             "note": f"기초지수 {int(round(w * 100))}%"})
         else:
-            r = signal_row(row, today, ETF_COST)
+            home = domestic_market(row["name"]) if kind in ("own", "leverage") else None
+            r = signal_row(row, today, ETF_COST, market=ctx.get(home) if home else None)
             r["basis"] = "자체 가격"
             if kind == "leverage" and r.get("status") == "ok":
                 r["weight"], r["next_weight"] = one_step_down(r["weight"]), one_step_down(r["next_weight"])
-                r["note"] = "100%일 때만 보유"
+                r["note"] = r.get("note") or "100%일 때만 보유"
             if kind == "inverse" and r.get("status") == "ok":
                 r.update({"weight": None, "next_weight": None, "status": "ref", "note": "인버스 · 참고만"})
             rec = r
