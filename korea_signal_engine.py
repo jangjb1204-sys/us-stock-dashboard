@@ -852,3 +852,63 @@ def daily_view(daily: pd.DataFrame) -> DailyView:
         momentum=momentum, mom_up=sum(1 for pct in known if pct > 0), mom_total=len(known),
         vol=vol, vol_normal=vol_normal,
     )
+
+
+# ── What happened next (evidence for the daily readings) ───────────────────────
+# For every past day: which state each daily reading was in, and what the price
+# did over the next EVIDENCE_DAYS trading days. Uses only data up to each day for
+# the state (the "usual" swing is an expanding median), so there is no look-ahead.
+EVIDENCE_DAYS = 63          # ~3 months
+EVIDENCE_DROP = -0.10       # "fell 10%+ further" = lowest close in the window <= -10%
+VOL_EDGES = (1.3, 2.0)      # usual < 1.3x <= large < 2x <= very large
+TREND_STATES = ("두 선 아래", "한 선만 위", "두 선 위")
+VOL_STATES = ("평소", "큼", "매우 큼")
+
+
+def reading_states(daily: pd.DataFrame) -> pd.DataFrame:
+    close = daily["Close"].astype("float64").reset_index(drop=True)
+    rets = close.pct_change()
+    ma_s = close.rolling(DAILY_MA_SHORT, min_periods=DAILY_MA_SHORT).mean()
+    ma_l = close.rolling(DAILY_MA_LONG, min_periods=DAILY_MA_LONG).mean()
+    trend = ((close >= ma_s).astype(int) + (close >= ma_l).astype(int)).where(ma_l.notna())
+    mom = sum((close > close.shift(d)).astype(int) for d in MOMENTUM_DAYS).where(close.shift(max(MOMENTUM_DAYS)).notna())
+    yearly = rets.rolling(VOL_NORMAL_DAYS, min_periods=VOL_NORMAL_DAYS).std()
+    usual = yearly.expanding(min_periods=1).median().where(yearly.notna())
+    ratio = rets.rolling(VOL_DAYS, min_periods=VOL_DAYS).std() / usual
+    vol = pd.Series(np.select([ratio < VOL_EDGES[0], ratio < VOL_EDGES[1], ratio >= VOL_EDGES[1]], [0, 1, 2], -1),
+                    index=close.index).where(ratio.notna())
+    n = EVIDENCE_DAYS
+    fwd = close.shift(-n) / close - 1
+    lowest = close[::-1].rolling(n, min_periods=n).min()[::-1].shift(-1)
+    worst = lowest / close - 1
+    return pd.DataFrame({"Date": daily["Date"].reset_index(drop=True), "trend": trend, "mom": mom,
+                         "vol": vol, "fwd": fwd, "worst": worst})
+
+
+def evidence(daily: pd.DataFrame, kind: str, current: int | None, states: pd.DataFrame | None = None) -> dict | None:
+    """Per state of one reading ('trend', 'mom' or 'vol'): days seen, share of
+    those days followed by a 10%+ further fall within 3 months, average 3-month
+    change. Plus the same over all days, and the current state's row."""
+    states = reading_states(daily) if states is None else states
+    done = states.dropna(subset=[kind, "fwd", "worst"])
+    if len(done) < 250:
+        return None
+    labels = {"trend": TREND_STATES, "mom": tuple(f"{k}/4" for k in range(5)), "vol": VOL_STATES}[kind]
+    rows = []
+    for code, label in enumerate(labels):
+        sub = done[done[kind] == code]
+        rows.append({"code": code, "label": label, "days": int(len(sub)),
+                     "drop": float((sub["worst"] <= EVIDENCE_DROP).mean() * 100) if len(sub) else None,
+                     "avg": float(sub["fwd"].mean() * 100) if len(sub) else None})
+    return {
+        "kind": kind, "rows": rows, "current": None if current is None or pd.isna(current) else int(current),
+        "base_drop": float((done["worst"] <= EVIDENCE_DROP).mean() * 100),
+        "base_avg": float(done["fwd"].mean() * 100),
+        "start": pd.Timestamp(done["Date"].iloc[0]), "end": pd.Timestamp(done["Date"].iloc[-1]),
+        "days": int(len(done)),
+    }
+
+
+def current_states(daily: pd.DataFrame) -> dict:
+    last = reading_states(daily).iloc[-1]
+    return {k: (None if pd.isna(last[k]) else int(last[k])) for k in ("trend", "mom", "vol")}

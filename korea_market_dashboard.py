@@ -120,6 +120,24 @@ div[data-testid="stColumn"]:has([class*="st-key-kr_card_"]):hover .kr-panel:not(
 .kr-gauge .ticks span {{ position:absolute; transform:translateX(-50%); white-space:nowrap; }}
 .kr-gauge .ticks span:first-child {{ transform:none; }}
 .kr-gauge .ticks span:last-child {{ transform:translateX(-100%); }}
+.kr-ev {{ margin-top:1rem; padding:.75rem .8rem .65rem; border-radius:8px; background:rgba(255,255,255,.035); }}
+.kr-ev .h {{ color:rgba(255,255,255,.5); font-size:.74rem; font-weight:600; letter-spacing:.02em; }}
+.kr-ev .t {{ margin-top:.3rem; font-size:.84rem; color:rgba(255,255,255,.72); line-height:1.5; }}
+.kr-ev .t b {{ color:{ui.TEXT}; }}
+.kr-ev .verdict {{ display:inline-block; margin-left:4px; padding:0 6px; border-radius:4px; font-size:.74rem; font-weight:640; white-space:nowrap; }}
+.kr-ev .verdict.hi {{ background:rgba(224,101,106,.22); color:#F4A9AC; }}
+.kr-ev .verdict.lo {{ background:rgba(76,141,240,.2); color:#A6C6F8; }}
+.kr-ev .verdict.eq {{ background:rgba(255,255,255,.08); color:rgba(255,255,255,.72); }}
+.kr-ev .row {{ display:grid; grid-template-columns:6.6rem minmax(0,1fr) 2.7rem; align-items:center; gap:8px; margin-top:.42rem; font-size:.78rem; color:rgba(255,255,255,.58); }}
+.kr-ev .row.now {{ color:{ui.TEXT}; font-weight:640; }}
+.kr-ev .row .lb {{ white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }}
+.kr-ev .row.now .lb {{ color:#E0A43A; }}
+.kr-ev .track {{ position:relative; height:10px; border-radius:3px; background:rgba(255,255,255,.06); }}
+.kr-ev .fill {{ position:absolute; left:0; top:0; bottom:0; border-radius:3px; background:rgba(255,255,255,.26); }}
+.kr-ev .row.now .fill {{ background:#E0A43A; }}
+.kr-ev .base {{ position:absolute; top:-4px; bottom:-4px; width:2px; margin-left:-1px; background:rgba(255,255,255,.6); }}
+.kr-ev .pct {{ text-align:right; font-variant-numeric:tabular-nums; }}
+.kr-ev .cap {{ margin-top:.55rem; font-size:.72rem; color:rgba(255,255,255,.42); line-height:1.45; }}
 @media (max-width:640px) {{ .kr-panels {{ grid-template-columns:1fr; }} .kr-panel .weight {{ font-size:40px; }} }}
 </style>
 """)
@@ -599,6 +617,49 @@ def momentum_sentence(up: int, total: int) -> str:
     return f"{total}개 기간 중 {up}개 이익 → {mood}" if 0 < share < 1 and share != 0.5 else f"{total}개 기간 중 {up}개 이익 · {mood}"
 
 
+EV_LABELS = {"trend": dict(enumerate(engine.TREND_STATES)),
+             "mom": {k: f"{k}/4 이익" for k in range(5)},
+             "vol": {0: "평소(1.3배↓)", 1: "큼(1.3~2배)", 2: "매우 큼(2배↑)"}}
+
+
+def evidence_verdict(drop: float, base: float) -> tuple[str, str]:
+    """How the current state compared with an ordinary day, in plain words."""
+    gap = drop - base
+    if gap >= 8:
+        return "hi", "평소보다 위험했음"
+    if gap <= -8:
+        return "lo", "평소보다 안전했음"
+    return "eq", "평소와 큰 차이 없음"
+
+
+def evidence_html(ev: dict | None) -> str:
+    """What happened next in each state of this reading, from this name's own past.
+    Bars = share of days followed by a 10%+ further fall within 3 months; the white
+    tick = the same share over all days; the current state is highlighted."""
+    if not ev:
+        return ""
+    rows = [r for r in ev["rows"] if r["days"] > 0]
+    top = max([r["drop"] for r in rows] + [ev["base_drop"]]) or 1.0
+    scale = lambda v: v / top * 100
+    cur = next((r for r in rows if r["code"] == ev["current"]), None)
+    text = ""
+    if cur:
+        tone, word = evidence_verdict(cur["drop"], ev["base_drop"])
+        text = (f"<div class='t'>지금과 같은 상태였던 <b>{cur['days']:,}일</b> 중 <b>{cur['drop']:.0f}%</b>는 3개월 안에 10% 넘게 더 빠졌습니다"
+                f" (아무 날이나 {ev['base_drop']:.0f}%)<span class='verdict {tone}'>{word}</span><br>"
+                f"3개월 뒤 평균 등락 {fmt_pct(cur['avg'])} (아무 날이나 {fmt_pct(ev['base_avg'])})</div>")
+    bars = "".join(
+        f"<div class='row{' now' if r['code'] == ev['current'] else ''}'>"
+        f"<span class='lb'>{'● ' if r['code'] == ev['current'] else ''}{EV_LABELS[ev['kind']][r['code']]}</span>"
+        f"<span class='track'><span class='fill' style='width:{scale(r['drop']):.1f}%'></span>"
+        f"<span class='base' style='left:{scale(ev['base_drop']):.1f}%'></span></span>"
+        f"<span class='pct'>{r['drop']:.0f}%</span></div>"
+        for r in rows)
+    cap = (f"막대 = 그 상태였던 날 중 3개월 안에 10% 넘게 더 빠진 비율 · <b style='color:#E0A43A'>● 노란 막대 = 지금</b> · 흰 세로선 = 아무 날이나 {ev['base_drop']:.0f}% · "
+           f"{ev['start']:%Y.%m}~{ev['end']:%Y.%m} 이 종목·지수 자체 기록 · 같은 하락장의 여러 날이 겹쳐 셈")
+    return f"<div class='kr-ev'><div class='h'>과거엔 어땠나</div>{text}{bars}<div class='cap'>{cap}</div></div>"
+
+
 def vol_zone(ratio: float) -> str:
     for edge, name in VOL_ZONES:
         if ratio < edge:
@@ -643,17 +704,29 @@ def render_daily(view: engine.DailyView, status: engine.IndexStatus, daily: pd.D
         st.plotly_chart(build_trend_chart(frame, digits), use_container_width=True, config=PLOT_CONFIG,
                         key="kr_daily_trend")
 
+    evs = {}
+    if daily is not None and len(daily) > engine.VOL_NORMAL_DAYS + engine.EVIDENCE_DAYS:
+        try:
+            states = engine.reading_states(daily)
+            last = states.iloc[-1]
+            for kind in ("trend", "mom", "vol"):
+                now = None if pd.isna(last[kind]) else int(last[kind])
+                evs[kind] = engine.evidence(daily, kind, now, states)
+        except Exception:
+            evs = {}
+
     parts = []
     if view.trend:
         parts.append(f"<div class='foot' style='margin-top:0'>105일선 대비 {fmt_pct(view.dist_short)}"
                      f" · 210일선 대비 {fmt_pct(view.dist_long)}</div>")
+        parts.append(evidence_html(evs.get("trend")))
 
     # 2) momentum: 1, 3, 6, 12-month change
     if view.mom_total:
         parts.append(f"<div class='kr-dsec'><div class='lab'>② 기간별 수익률 · 그때 샀다면 지금 이익일까</div>"
                      f"<div class='help'>막대 하나 = 1·3·6·12개월 전에 샀다면 지금 수익률. 위로 뻗으면 이익, 아래로 뻗으면 손실</div>"
                      f"<div class='say'>{momentum_sentence(view.mom_up, view.mom_total)}</div>"
-                     f"{momentum_html(view.momentum)}</div>")
+                     f"{momentum_html(view.momentum)}{evidence_html(evs.get('mom'))}</div>")
 
     # 3) swing: last 20 days against the usual year
     ratio = view.vol_ratio
@@ -664,10 +737,11 @@ def render_daily(view: engine.DailyView, status: engine.IndexStatus, daily: pd.D
         say = "평소 수준" if zone == "평소" else f"평소의 {ratio:.1f}배 · {zone}"
         day_now, day_usual = view.vol / 252 ** 0.5, view.vol_normal / 252 ** 0.5
         parts.append(f"<div class='kr-dsec'><div class='lab'>③ 흔들림 · 요즘 하루하루 얼마나 크게 움직이나</div>"
-                     f"<div class='help'>1배 = 평소. 평소보다 크게 흔들릴 때 큰 손실이 몰리는 경향이 있습니다</div>"
+                     f"<div class='help'>1배 = 평소. 아래 '과거엔 어땠나'에 이럴 때 실제로 어떻게 됐는지 표시</div>"
                      f"<div class='say'>{say}</div>"
                      f"{vol_gauge_html(ratio)}"
-                     f"<div class='foot'>요즘 하루 평균 ±{day_now:.1f}% 움직임 · 평소는 ±{day_usual:.1f}% (최근 20일 vs 지난 1년 중간값)</div></div>")
+                     f"<div class='foot'>요즘 하루 평균 ±{day_now:.1f}% 움직임 · 평소는 ±{day_usual:.1f}% (최근 20일 vs 지난 1년 중간값)</div>"
+                     f"{evidence_html(evs.get('vol'))}</div>")
 
     note = ""
     if view.trend:
@@ -707,7 +781,11 @@ def render_rule() -> None:
             일간 신호는 헛신호가 더 많아 판정 대신 경고로만 씁니다.<br>
             · 기간별 수익률: 1·3·6·12개월 전에 샀다면 지금 이익인지, 이익인 기간의 개수. 여러 기간을 함께 보면 한 기간보다 잡음이 적습니다(Levine·Pedersen 2016).<br>
             · 흔들림: 최근 20일 변동성 ÷ 평소(1년 변동성 중앙값). 변동성이 클 때 큰 손실이 몰립니다(Moreira·Muir 2017 · Harvey 외 2018).<br>
-            · 매일 기준과 월 비중이 다르면 위에 '회복' 또는 '하락 경고'로 표시합니다.<br><br>
+            · 매일 기준과 월 비중이 다르면 위에 '회복' 또는 '하락 경고'로 표시합니다.<br>
+            · <b>과거엔 어땠나</b>: 화면에 보이는 지수·종목 자체의 과거에서, 각 상태였던 날 이후 3개월 안에 10% 넘게 더 빠진 비율과
+            3개월 뒤 평균 등락. 상태 판정은 그날까지의 데이터만 사용(미래 정보 없음). 하락장 하나가 여러 날로 겹쳐 세지므로
+            표본이 적은 상태(예: 흔들림 2배 이상)는 참고 수준입니다. 코스피 기준으로는 흔들림의 차이가 가장 컸고,
+            기간별 수익률은 차이가 작았습니다.<br><br>
             <b>시장 필터 (개별 종목)</b><br>
             종목의 비중은 그 종목이 속한 시장(코스피 또는 코스닥)의 비중을 넘지 않습니다. 지수가 50%면 종목도 최대 50%,
             0%면 0%. 현재 상장 종목 무작위 100개씩 두 번 확인했을 때, 규칙을 써도 손해 보는 종목이 약 49% → 38%,
