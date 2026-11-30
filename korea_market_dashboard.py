@@ -86,12 +86,40 @@ div[data-testid="stColumn"]:has([class*="st-key-kr_card_"]):hover .kr-panel:not(
 .kr-zone-foot b {{ color:{ui.TEXT}; font-weight:600; }}
 .kr-bt .luck {{ display:block; margin-top:.25rem; }}
 .kr-daily {{ margin:0 0 1.9rem; }}
-.kr-drow {{ display:flex; justify-content:space-between; align-items:baseline; gap:14px; padding:.6rem 0; border-top:1px solid {ui.LINE}; font-size:.86rem; }}
-.kr-drow .k {{ color:{ui.MUTED}; white-space:nowrap; }}
-.kr-drow .v {{ text-align:right; color:rgba(255,255,255,.72); font-variant-numeric:tabular-nums; }}
-.kr-drow .v b {{ color:{ui.TEXT}; font-weight:600; }}
-@media (max-width:640px) {{ .kr-panels {{ grid-template-columns:1fr; }} .kr-panel .weight {{ font-size:40px; }}
-    .kr-drow {{ flex-direction:column; gap:3px; }} .kr-drow .v {{ text-align:left; }} }}
+.kr-daily.top {{ margin:0; }}
+.kr-dsec {{ padding:.95rem 0 0; border-top:1px solid {ui.LINE}; }}
+.kr-dsec + .kr-dsec {{ margin-top:1.2rem; }}
+.kr-dsec .lab {{ color:{ui.MUTED}; font-size:12px; font-weight:560; letter-spacing:.03em; }}
+.kr-dsec .say {{ margin:.3rem 0 .75rem; color:{ui.TEXT}; font-size:.98rem; font-weight:620; line-height:1.4; }}
+.kr-dsec .say small {{ color:rgba(255,255,255,.56); font-size:.82rem; font-weight:500; }}
+.kr-daily .foot {{ margin-top:.5rem; color:rgba(255,255,255,.56); font-size:.8rem; font-variant-numeric:tabular-nums; line-height:1.5; }}
+.kr-key {{ display:flex; flex-wrap:wrap; gap:4px 14px; color:rgba(255,255,255,.62); font-size:.78rem; }}
+.kr-key i {{ display:inline-block; width:14px; height:2px; border-radius:1px; margin-right:5px; vertical-align:middle; }}
+.kr-mom-plot .half {{ display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); }}
+.kr-mom-plot .half > div {{ display:flex; flex-direction:column; align-items:center; }}
+.kr-mom-plot .up > div {{ justify-content:flex-end; }}
+.kr-mom-plot .dn > div {{ justify-content:flex-start; }}
+.kr-mom-plot .bar {{ width:42%; max-width:46px; min-height:2px; }}
+.kr-mom-plot .up .bar {{ border-radius:4px 4px 0 0; }}
+.kr-mom-plot .dn .bar {{ border-radius:0 0 4px 4px; }}
+.kr-mom-plot .num {{ height:20px; line-height:20px; font-size:.82rem; font-weight:620; color:{ui.TEXT}; font-variant-numeric:tabular-nums; white-space:nowrap; }}
+.kr-mom-plot .num.na {{ color:rgba(255,255,255,.36); font-weight:500; }}
+.kr-mom-plot .zero {{ height:1px; background:rgba(255,255,255,.34); }}
+.kr-mom-x {{ display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); margin-top:.35rem; text-align:center; color:rgba(255,255,255,.62); font-size:.8rem; }}
+.kr-gauge {{ position:relative; margin-top:1.9rem; }}
+.kr-gauge .segs {{ display:flex; gap:3px; height:18px; }}
+.kr-gauge .seg {{ border-radius:5px; background:rgba(255,255,255,.07); }}
+.kr-gauge .seg.on {{ background:rgba(255,255,255,.24); }}
+.kr-gauge .pin {{ position:absolute; top:-6px; height:30px; width:3px; margin-left:-1.5px; border-radius:2px; background:{ui.TEXT}; box-shadow:0 0 0 2px {ui.BG}; }}
+.kr-gauge .zones {{ display:flex; gap:3px; margin-top:.45rem; font-size:.78rem; color:rgba(255,255,255,.44); text-align:center; white-space:nowrap; }}
+.kr-gauge .zones .on {{ color:{ui.TEXT}; font-weight:620; }}
+.kr-gauge .tag {{ position:absolute; top:-1.75rem; transform:translateX(-50%); padding:1px 7px; border-radius:5px; background:{ui.TEXT}; color:{ui.BG};
+    font-size:.76rem; font-weight:700; font-variant-numeric:tabular-nums; white-space:nowrap; }}
+.kr-gauge .ticks {{ position:relative; height:1.2rem; margin-top:.15rem; font-size:.74rem; color:rgba(255,255,255,.5); font-variant-numeric:tabular-nums; }}
+.kr-gauge .ticks span {{ position:absolute; transform:translateX(-50%); white-space:nowrap; }}
+.kr-gauge .ticks span:first-child {{ transform:none; }}
+.kr-gauge .ticks span:last-child {{ transform:translateX(-100%); }}
+@media (max-width:640px) {{ .kr-panels {{ grid-template-columns:1fr; }} .kr-panel .weight {{ font-size:40px; }} }}
 </style>
 """)
 
@@ -479,44 +507,161 @@ def backtest_line(backtests: dict) -> str:
             f"<span class='sep'>|</span>그냥 보유 연 {pct(hold['cagr'])} · 최대 낙폭 {pct(hold['mdd'])}{luck_line}</div>")
 
 
-def vol_text(view: engine.DailyView) -> str:
-    ratio = view.vol_ratio
-    if ratio is None:
-        return "데이터 부족"
-    label = "평소 수준" if ratio < 1.3 else (f"평소의 {ratio:.1f}배" if ratio < 2 else f"평소의 {ratio:.1f}배 · 매우 큼")
-    return f"<b>{label}</b> · 연 {view.vol:.0f}% · 평소 {view.vol_normal:.0f}%"
+UP_BAR, DOWN_BAR = "#4C8DF0", "#E0656A"   # same blue-up / red-down as the US page's candles
+VOL_ZONES = ((1.3, "평소"), (2.0, "큼"), (4.0, "매우 큼"))   # upper edge of each zone, as a multiple of the usual swing
+VOL_MAX = 4.0
 
 
-def render_daily(view: engine.DailyView, status: engine.IndexStatus) -> None:
+def trend_frame(daily: pd.DataFrame, days: int = 252) -> pd.DataFrame:
+    """Last `days` closes with the 105- and 210-day averages (NaN until enough history)."""
+    close = daily["Close"].astype("float64").reset_index(drop=True)
+    frame = pd.DataFrame({
+        "Date": pd.to_datetime(daily["Date"]).reset_index(drop=True),
+        "Close": close,
+        "MA_S": close.rolling(engine.DAILY_MA_SHORT).mean(),
+        "MA_L": close.rolling(engine.DAILY_MA_LONG).mean(),
+    })
+    return frame.iloc[-days:].reset_index(drop=True)
+
+
+def trend_sentence(view: engine.DailyView, subject: str = "지수") -> str:
+    """'지수가 두 평균선 아래 → 매일 기준 0%' style line, or a short-history note."""
+    if not view.trend:
+        return "평균선을 그리기엔 기간이 짧음"
+    above_s, above_l = view.last_close > view.ma_short, view.last_close > view.ma_long
+    where = ("두 평균선 모두 위" if above_s and above_l else
+             "두 평균선 아래" if not above_s and not above_l else
+             "105일선 위 · 210일선 아래" if above_s else "210일선 위 · 105일선 아래")
+    return f"{subject}가 {where} → 매일 기준 {weight_text(engine.SIGNAL_WEIGHT[view.trend])}"
+
+
+def build_trend_chart(frame: pd.DataFrame, digits: int = 2) -> go.Figure:
+    yfmt = f"%{{y:,.{digits}f}}"
+    fig = go.Figure()
+    for col, name, color, width in (("MA_L", "210일선", MA10_COLOR, 1.6), ("MA_S", "105일선", MA5_COLOR, 1.6),
+                                    ("Close", "종가", CLOSE_COLOR, 1.8)):
+        if frame[col].notna().any():
+            fig.add_trace(go.Scatter(x=frame["Date"], y=frame[col], name=name, mode="lines",
+                                     line={"color": color, "width": width},
+                                     hovertemplate=f"{name} {yfmt}<extra></extra>"))
+    last = frame.iloc[-1]
+    fig.add_trace(go.Scatter(x=[last["Date"]], y=[last["Close"]], mode="markers", showlegend=False, hoverinfo="skip",
+                             marker={"size": 8, "color": CLOSE_COLOR}))
+    fig.update_layout(height=200, margin={"l": 4, "r": 4, "t": 6, "b": 22}, showlegend=False,
+                      hovermode="x unified", dragmode=False, **ui.PLOT_LAYOUT)
+    fig.update_xaxes(fixedrange=True, tickformat="%-m월", hoverformat="%Y-%m-%d", nticks=6,
+                     tickfont={"color": "rgba(245,245,247,0.54)", "size": 10}, **ui.X_GRID)
+    fig.update_yaxes(fixedrange=True, side="right", nticks=4, tickformat=",.0f",
+                     tickfont={"color": "rgba(245,245,247,0.46)", "size": 10}, **ui.Y_GRID)
+    return fig
+
+
+def momentum_html(momentum: list[tuple[int, float | None]], bar_px: int = 92) -> str:
+    """1·3·6·12-month changes as diverging bars around a zero line (gains up, losses down)."""
+    if not any(p is not None for _, p in momentum):
+        return ""
+    known = [p for _, p in momentum if p is not None]
+    top, bot = max([p for p in known if p > 0], default=0.0), max([-p for p in known if p < 0], default=0.0)
+    span = (top + bot) or 1.0
+    label = 20
+    up_h = bar_px * top / span + label if top else 4
+    dn_h = bar_px * bot / span + label if bot else 4
+    ups, dns, xs = [], [], []
+    for days, pct in momentum:
+        xs.append(f"<span>{days // 21}개월</span>")
+        if pct is None:
+            ups.append("<div><span class='num na'>–</span></div>" if top else "<div></div>")
+            dns.append("<div></div>" if top else "<div><span class='num na'>–</span></div>")
+            continue
+        h = max(bar_px * abs(pct) / span, 2)
+        num = f"<span class='num'>{fmt_pct(pct)}</span>"
+        if pct > 0:
+            ups.append(f"<div>{num}<span class='bar' style='height:{h:.0f}px;background:{UP_BAR}'></span></div>")
+            dns.append("<div></div>")
+        else:
+            ups.append("<div></div>")
+            dns.append(f"<div><span class='bar' style='height:{h:.0f}px;background:{DOWN_BAR}'></span>{num}</div>")
+    return (f"<div class='kr-mom-plot'><div class='half up' style='height:{up_h:.0f}px'>{''.join(ups)}</div>"
+            f"<div class='zero'></div><div class='half dn' style='height:{dn_h:.0f}px'>{''.join(dns)}</div></div>"
+            f"<div class='kr-mom-x'>{''.join(xs)}</div>")
+
+
+def vol_zone(ratio: float) -> str:
+    for edge, name in VOL_ZONES:
+        if ratio < edge:
+            return name
+    return VOL_ZONES[-1][1]
+
+
+def vol_gauge_html(ratio: float) -> str:
+    """0x..4x of the usual swing in three zones, with a pin at today's ratio."""
+    zone, lo, segs, names = vol_zone(ratio), 0.0, [], []
+    for edge, name in VOL_ZONES:
+        on, flex = " on" if name == zone else "", f"flex:{edge - lo:.2f} 1 0"
+        segs.append(f"<div class='seg{on}' style='{flex}'></div>")
+        names.append(f"<div class='{on.strip()}' style='{flex}'>{name}</div>")
+        lo = edge
+    pos = min(max(ratio, 0.0), VOL_MAX) / VOL_MAX * 100
+    tag_pos = min(max(pos, 9.0), 91.0)
+    shown = f"{ratio:.1f}배" if ratio <= VOL_MAX else f"{ratio:.1f}배 ▸"
+    ticks = "".join(f"<span style='left:{v / VOL_MAX * 100:.1f}%'>{'0' if v == 0 else f'{v:g}배'}</span>" for v in (0, 1, 2, 3, 4))
+    return (f"<div class='kr-gauge'><div class='tag' style='left:{tag_pos:.1f}%'>{shown}</div>"
+            f"<div class='segs'>{''.join(segs)}</div><div class='pin' style='left:{pos:.1f}%'></div>"
+            f"<div class='zones'>{''.join(names)}</div><div class='ticks'>{ticks}</div></div>")
+
+
+def render_daily(view: engine.DailyView, status: engine.IndexStatus, daily: pd.DataFrame | None = None,
+                 digits: int = 2) -> None:
     """Readings that move every day, so a turn is visible before month-end.
     They never change the weight; the monthly rule stays the decision."""
-    rows = []
+    subject = "지수" if status.key in engine.INDEXES else "주가"
+    head = (f"<div class='kr-zone-head'><span>매일 보는 보조 지표 · 비중은 바꾸지 않음</span>"
+            f"<span>{ui.kdate(view.last_date)} 종가</span></div>")
+
+    # 1) trend: price against the two daily averages
+    frame = trend_frame(daily) if daily is not None and len(daily) >= 20 else None
+    key = ("<div class='kr-key'><span><i style='background:{c}'></i>종가</span>"
+           "<span><i style='background:{s}'></i>105일선</span><span><i style='background:{l}'></i>210일선</span></div>"
+           ).format(c=CLOSE_COLOR, s=MA5_COLOR, l=MA10_COLOR)
+    md(f"<div class='kr-daily top'>{head}<div class='kr-dsec'><div class='lab'>추세 · 105·210일 평균선</div>"
+       f"<div class='say'>{trend_sentence(view, subject)}</div>{key if frame is not None else ''}</div></div>")
+    if frame is not None:
+        st.plotly_chart(build_trend_chart(frame, digits), use_container_width=True, config=PLOT_CONFIG,
+                        key="kr_daily_trend")
+
+    parts = []
     if view.trend:
-        rows.append(("추세 · 105·210일선",
-                     f"{signal_chip(view.trend, '매일 기준 ')} · 105일선 {fmt_pct(view.dist_short)} · 210일선 {fmt_pct(view.dist_long)}"))
+        parts.append(f"<div class='foot' style='margin-top:0'>105일선 대비 {fmt_pct(view.dist_short)}"
+                     f" · 210일선 대비 {fmt_pct(view.dist_long)}</div>")
+
+    # 2) momentum: 1, 3, 6, 12-month change
     if view.mom_total:
-        parts = " · ".join(f"{days // 21}개월 {fmt_pct(p)}" for days, p in view.momentum if p is not None)
-        rows.append(("흐름 · 1·3·6·12개월", f"<b>{view.mom_up}/{view.mom_total} 상승</b> · {parts}"))
-    rows.append(("출렁임 · 최근 20일", vol_text(view)))
-    body = "".join(f"<div class='kr-drow'><span class='k'>{k}</span><span class='v'>{v}</span></div>" for k, v in rows)
+        parts.append(f"<div class='kr-dsec'><div class='lab'>흐름 · 1·3·6·12개월 전 대비</div>"
+                     f"<div class='say'>{view.mom_total}개 기간 중 {view.mom_up}개 상승</div>"
+                     f"{momentum_html(view.momentum)}</div>")
+
+    # 3) swing: last 20 days against the usual year
+    ratio = view.vol_ratio
+    if ratio is None:
+        parts.append("<div class='kr-dsec'><div class='lab'>출렁임 · 최근 20일</div><div class='say'>데이터 부족</div></div>")
+    else:
+        zone = vol_zone(ratio)
+        say = "평소 수준" if zone == "평소" else f"평소의 {ratio:.1f}배 · {zone}"
+        parts.append(f"<div class='kr-dsec'><div class='lab'>출렁임 · 최근 20일</div><div class='say'>{say}</div>"
+                     f"{vol_gauge_html(ratio)}"
+                     f"<div class='foot'>최근 20일 연 {view.vol:.0f}% vs 평소 {view.vol_normal:.0f}% (지난 1년 변동성의 중간값)</div></div>")
 
     note = ""
     if view.trend:
         daily_w, month_w = engine.SIGNAL_WEIGHT[view.trend], status.final_weight
         nxt = month_label(status.last_date.to_period("M"))
         if daily_w > month_w:
-            note = (f"<div class='tj-note ok' style='margin:.7rem 0 0'>매일 기준으로는 {weight_text(daily_w)} 수준까지 회복 · "
+            note = (f"<div class='tj-note ok' style='margin:1rem 0 0'>매일 기준으로는 {weight_text(daily_w)} 수준까지 회복 · "
                     f"비중은 {nxt} 말 종가로 판정</div>")
         elif daily_w < month_w:
-            note = (f"<div class='tj-note warn' style='margin:.7rem 0 0'>매일 기준으로는 {weight_text(daily_w)}로 약해짐 · "
+            note = (f"<div class='tj-note warn' style='margin:1rem 0 0'>매일 기준으로는 {weight_text(daily_w)}로 약해짐 · "
                     f"월말 전 하락 경고 ({nxt} 말 종가로 판정)</div>")
-    md(f"""
-        <div class="kr-daily">
-          <div class="kr-zone-head"><span>매일 보는 보조 지표 · 비중은 바꾸지 않음</span>
-            <span>{ui.kdate(view.last_date)} 종가</span></div>
-          {body}{note}
-        </div>
-    """)
+    md(f"<div class='kr-daily'>{''.join(parts)}{note}</div>")
 
 
 def render_rule() -> None:
@@ -987,7 +1132,7 @@ def render_upper(statuses: dict, dailies: dict, monthly_by_key: dict, keys: list
         md(backtest_line(backtests))
 
     try:
-        render_daily(engine.daily_view(daily), status)
+        render_daily(engine.daily_view(daily), status, daily, digits)
     except Exception:
         pass
 
