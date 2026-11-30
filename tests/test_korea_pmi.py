@@ -77,3 +77,13 @@ def test_swing_risk_counts_wild_days():
     ratio = eng.swing_ratio(daily)
     pd.testing.assert_series_equal(ratio.iloc[:2000], eng.swing_ratio(daily.iloc[:2000]))   # no look-ahead
     assert eng.swing_risk(daily.iloc[:300]) is None
+
+
+def test_chart_period_cut():
+    import korea_market_dashboard as kd
+    frame = pd.DataFrame({"Date": pd.bdate_range("2020-01-01", "2026-11-30"), "ratio": 1.0})
+    cut = kd.last_months(frame, "Date", 3)
+    assert cut["Date"].iloc[0] > pd.Timestamp("2026-08-30") and cut["Date"].iloc[-1] == frame["Date"].iloc[-1]
+    assert len(kd.last_months(frame, "Date", None)) == len(frame)
+    fig = kd.build_risk_chart(frame, 3)
+    assert len(fig.data[0].x) == len(cut)

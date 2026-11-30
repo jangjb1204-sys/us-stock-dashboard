@@ -51,6 +51,8 @@ CLOSE_COLOR, MA5_COLOR, MA10_COLOR = ui.TEXT, "#4C8DF0", "#BA852B"
 # two averages; the averages are dotted, which is the secondary cue).
 LINE_FULL, LINE_NONE = "#46A36A", "#B862B0"
 RANGE_YEARS = {"1Y": 1, "2Y": 2, "5Y": 5, "10Y": 10}
+RISK_RANGES = {"3M": 3, "6M": 6, "1Y": 12, "5Y": 60, "전체": None}      # months
+MACRO_RANGES = {"2Y": 24, "5Y": 60, "10Y": 120, "전체": None}
 PLOT_CONFIG = {"displayModeBar": False, "responsive": True, "scrollZoom": False, "doubleClick": False}
 
 # Page-only pieces; everything else comes from ui_theme.BASE_CSS.
@@ -93,6 +95,8 @@ div[data-testid="stColumn"]:has([class*="st-key-kr_card_"]):hover .kr-panel:not(
 .kr-bt b {{ color:{ui.TEXT}; font-weight:600; }}
 .kr-bt .sep {{ margin:0 8px; color:rgba(255,255,255,.22); }}
 .st-key-kr_range div[role="radiogroup"] {{ margin-left:auto; }}
+[class*="st-key-kr_rr_"] div[role="radiogroup"], [class*="st-key-kr_mr_"] div[role="radiogroup"] {{ margin-left:auto; }}
+[class*="st-key-kr_rr_"] label[data-testid="stRadioOption"], [class*="st-key-kr_mr_"] label[data-testid="stRadioOption"] {{ min-height:28px!important; height:28px!important; padding:0 9px!important; }}
 .st-key-kr_range label[data-testid="stRadioOption"] {{ min-height:30px!important; height:30px!important; padding:0 10px!important; }}
 .kr-section {{ margin:2.6rem 0 .6rem; color:{ui.TEXT}; font-size:1.05rem; font-weight:650; }}
 .kr-zone-foot b {{ color:{ui.TEXT}; font-weight:600; }}
@@ -516,9 +520,17 @@ def backtest_line(backtests: dict) -> str:
             f"<span class='sep'>|</span>그냥 보유 연 {pct(hold['cagr'])} · 최대 낙폭 {pct(hold['mdd'])}{luck_line}</div>")
 
 
-def build_risk_chart(series: pd.DataFrame) -> go.Figure:
-    """Swing ratio over the whole history; above 2x is shaded."""
-    data = series.dropna()
+def last_months(frame: pd.DataFrame, col: str, months: int | None) -> pd.DataFrame:
+    """Rows within the last `months` months of the frame (all rows when None)."""
+    if not months or frame.empty:
+        return frame
+    end = pd.Timestamp(frame[col].iloc[-1])
+    return frame[pd.to_datetime(frame[col]) > end - pd.DateOffset(months=months)]
+
+
+def build_risk_chart(series: pd.DataFrame, months: int | None = None) -> go.Figure:
+    """Swing ratio over the chosen period; above 2x is drawn red."""
+    data = last_months(series.dropna(), "Date", months)
     fig = go.Figure()
     fig.add_trace(go.Scatter(x=data["Date"], y=data["ratio"], mode="lines", line={"color": PMI_COLOR, "width": 1.1},
                              hovertemplate="%{x|%Y.%m.%d} 평소의 %{y:.1f}배<extra></extra>", showlegend=False))
@@ -532,7 +544,8 @@ def build_risk_chart(series: pd.DataFrame) -> go.Figure:
                              hoverinfo="skip", showlegend=False))
     _style(fig, 170)
     fig.update_layout(margin={"l": 6, "r": 6, "t": 8, "b": 22})
-    fig.update_xaxes(showgrid=False, tickformat="%Y", nticks=6)
+    short = months is not None and months <= 12
+    fig.update_xaxes(showgrid=False, tickformat="%y.%m" if short else "%Y", nticks=6)
     top = max(4.0, float(data["ratio"].max()) * 1.05)
     fig.update_yaxes(range=[0, top], tickvals=[1, 2, 3, 4], ticktext=["1배", "2배", "3배", "4배"], tickfont={"size": 10})
     return fig
@@ -562,28 +575,33 @@ def render_risk(daily: pd.DataFrame, status: engine.IndexStatus, is_stock: bool)
           <div class="tj-caption">{fact}</div>
         </div>
     """)
-    st.plotly_chart(build_risk_chart(risk["series"]), use_container_width=True, config=PLOT_CONFIG,
+    span = st.radio("흔들림 기간", list(RISK_RANGES), index=2, horizontal=True, key=f"kr_rr_{status.key}",
+                    label_visibility="collapsed")
+    st.plotly_chart(build_risk_chart(risk["series"], RISK_RANGES[span]), use_container_width=True, config=PLOT_CONFIG,
                     key=f"kr_risk_{status.key}")
     md(f"<div class='tj-caption' style='margin:-.3rem 0 1.6rem'>노란선 = 그날의 흔들림 (평소 = 1배) · 빨강 = 2배 이상 · "
        f"{risk['start']:%Y}년부터 이 {what}의 일봉 · 그날까지 데이터로만 계산</div>")
 
 
-def build_pmi_chart(frame: pd.DataFrame, label: str, kind: str = "pmi") -> go.Figure:
+def build_pmi_chart(frame: pd.DataFrame, label: str, kind: str = "pmi", months: int | None = None) -> go.Figure:
     """Index 1-year change (left) and the backdrop series (right), monthly."""
     cfg = MACRO[kind]
+    if months:
+        frame = frame.iloc[-months:]
+    marks = "lines+markers" if months and months <= 60 else "lines"
     x = frame["Month"].dt.to_timestamp(how="end").dt.normalize()
     fig = make_subplots(specs=[[{"secondary_y": True}]])
-    fig.add_trace(go.Scatter(x=x, y=frame["yoy"], name=f"{label} 1년 등락률", mode="lines",
+    fig.add_trace(go.Scatter(x=x, y=frame["yoy"], name=f"{label} 1년 등락률", mode=marks, marker={"size": 4},
                              line={"color": MA5_COLOR, "width": 1.8},
                              hovertemplate=f"{label} 1년 %{{y:+.0f}}%<extra></extra>"), secondary_y=False)
-    fig.add_trace(go.Scatter(x=x, y=frame["pmi"], name=cfg["name"], mode="lines", connectgaps=False,
+    fig.add_trace(go.Scatter(x=x, y=frame["pmi"], name=cfg["name"], mode=marks, marker={"size": 4}, connectgaps=False,
                              line={"color": PMI_COLOR, "width": 1.8},
                              hovertemplate=cfg["name"] + " %{y:.1f}<extra></extra>"), secondary_y=True)
     fig.add_hline(y=0, line={"color": "rgba(76,141,240,0.35)", "width": 1}, secondary_y=False)
     fig.add_hline(y=cfg["mid"], line={"color": "rgba(224,164,58,0.55)", "width": 1, "dash": "dash"}, secondary_y=True)
     _style(fig, 300)
     fig.update_layout(margin={"l": 6, "r": 6, "t": 34, "b": 22})
-    fig.update_xaxes(showgrid=False, tickformat="%Y", nticks=6)
+    fig.update_xaxes(showgrid=False, tickformat="%y.%m" if months and months <= 24 else "%Y", nticks=6)
     # Line the two centres up (index 0% = PMI 50) so a turn in one sits next to a turn in the other.
     left = float(frame["yoy"].abs().max()) * 1.08 or 1.0
     mid = cfg["mid"]
@@ -633,7 +651,9 @@ def render_pmi(status: engine.IndexStatus, daily: pd.DataFrame, day_key: str) ->
     md(f"<div class='tj-caption' style='margin:-.1rem 0 .3rem'>{cfg['read']} · "
        f"최근 {latest['Month'].year}년 {latest['Month'].month}월 <b>{latest['pmi']:.1f}</b> · 그달 {label} 1년 등락 {fmt_pct(latest['yoy'], 0)}"
        f"<br>{lead}<br>두 선의 기준(0% · {cfg['mid']:g})을 같은 높이에 맞춰 그렸습니다.</div>")
-    st.plotly_chart(build_pmi_chart(frame, label, kind), use_container_width=True, config=PLOT_CONFIG,
+    span = st.radio("경기 기간", list(MACRO_RANGES), index=3, horizontal=True, key=f"kr_mr_{status.key}",
+                    label_visibility="collapsed")
+    st.plotly_chart(build_pmi_chart(frame, label, kind, MACRO_RANGES[span]), use_container_width=True, config=PLOT_CONFIG,
                     key=f"kr_pmi_{status.key}_{kind}")
     stale = "오늘 자동 갱신" if live else "원본 연결 실패 · 저장본 표시"
     md("<div class='tj-caption' style='margin-top:-.2rem'>비중 규칙에는 쓰지 않음: 2005~2026 검증에서 PMI를 규칙에 더하면 "
