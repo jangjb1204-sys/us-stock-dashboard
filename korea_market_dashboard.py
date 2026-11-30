@@ -27,8 +27,18 @@ CACHE_TTL_SECONDS = 60 * 60 * 3
 STOCK_COST = 0.003   # stocks pay the sell tax on top of commission; ETFs and indexes use engine.TRADE_COST
 LISTING_PATH = Path(__file__).resolve().parent / "korea_stock_list.csv"
 ETF_LIST_PATH = Path(__file__).resolve().parent / "korea_etf_list.csv"
-PMI_PATH = Path(__file__).resolve().parent / "ism_pmi.csv"   # bundled copy; the source is refreshed daily on top
+PMI_PATH = Path(__file__).resolve().parent / "ism_pmi.csv"     # bundled copies; the sources are read daily on top
+CLI_PATH = Path(__file__).resolve().parent / "korea_cli.csv"
 PMI_COLOR = "#E0A43A"
+RISK_COLOR = "#E0656A"
+MACRO = {
+    "pmi": {"name": "미국 제조업 PMI", "mid": 50.0, "ticks": [40, 45, 50, 55, 60],
+            "read": "50 위 = 미국 제조업 확장, 아래 = 위축",
+            "source": "ISM Report On Business (매달 첫 영업일 발표, 보도자료에서 자동 수집)"},
+    "cli": {"name": "한국 경기선행지수", "mid": 100.0, "ticks": [96, 98, 100, 102, 104],
+            "read": "100 위 = 한국 경기 평균 이상, 아래 = 평균 이하 (OECD 경기선행지수)",
+            "source": "OECD 경기선행지수 · 미국 연준 FRED (매달 자동 갱신)"},
+}
 
 # Allocation levels as greys (Tesla-style monochrome): brighter = more stock.
 SIGNAL_COLOR = {"green": ui.LEVEL_FULL, "yellow": ui.LEVEL_HALF, "red": ui.LEVEL_NONE}
@@ -167,16 +177,26 @@ def load_backtests(symbol: str, start_year: int, day_key: str, gate_key: str | N
 
 
 @st.cache_data(show_spinner=False, ttl=60 * 60 * 24)
-def load_pmi(day_key: str) -> tuple[pd.Series, bool]:
-    """US ISM manufacturing PMI by month, as (series, source_live). The public
-    source is merged over the copy shipped in the repo; the copy alone is used
-    when the source can't be reached."""
-    bundled = engine.parse_pmi_csv(PMI_PATH.read_text(encoding="utf-8"))
+def load_macro(kind: str, day_key: str) -> tuple[pd.Series, bool]:
+    """Monthly backdrop series as (series, fetched_today). The live source is
+    merged over the copy shipped in the repo; the copy alone is used when the
+    source can't be reached."""
+    if kind == "pmi":
+        bundled = engine.parse_pmi_csv(PMI_PATH.read_text(encoding="utf-8"))
+        url, parse = engine.ISM_RELEASES_URL, engine.parse_ism_releases
+        headers = {"User-Agent": "Mozilla/5.0 (30s-tech-j)"}
+    else:
+        bundled = engine.parse_fred_csv(CLI_PATH.read_text(encoding="utf-8"))
+        url, parse = engine.FRED_CSV_URL.format(engine.KOREA_CLI_ID), engine.parse_fred_csv
+        headers = None          # FRED stalls on custom/browser user agents; the library default works
     try:
-        resp = requests.get(engine.PMI_URL, headers={"User-Agent": "30s-tech-j-streamlit"}, timeout=12)
+        resp = requests.get(url, headers=headers, timeout=12)
         resp.raise_for_status()
         resp.encoding = "utf-8"
-        return engine.merge_pmi(engine.parse_pmi_csv(resp.text), bundled), True
+        live = parse(resp.text)
+        if live.empty:
+            return bundled, False
+        return engine.merge_pmi(live, bundled), True
     except Exception:
         return bundled, False
 
@@ -496,69 +516,83 @@ def backtest_line(backtests: dict) -> str:
             f"<span class='sep'>|</span>그냥 보유 연 {pct(hold['cagr'])} · 최대 낙폭 {pct(hold['mdd'])}{luck_line}</div>")
 
 
-def vol_text(view: engine.DailyView) -> str:
-    ratio = view.vol_ratio
-    if ratio is None:
-        return "데이터 부족"
-    label = "평소 수준" if ratio < 1.3 else (f"평소의 {ratio:.1f}배" if ratio < 2 else f"평소의 {ratio:.1f}배 · 매우 큼")
-    return f"<b>{label}</b> · 연 {view.vol:.0f}% · 평소 {view.vol_normal:.0f}%"
+def build_risk_chart(series: pd.DataFrame) -> go.Figure:
+    """Swing ratio over the whole history; above 2x is shaded."""
+    data = series.dropna()
+    fig = go.Figure()
+    fig.add_trace(go.Scatter(x=data["Date"], y=data["ratio"], mode="lines", line={"color": PMI_COLOR, "width": 1.1},
+                             hovertemplate="%{x|%Y.%m.%d} 평소의 %{y:.1f}배<extra></extra>", showlegend=False))
+    hot = data["ratio"].where(data["ratio"] >= engine.RISK_HIGH)
+    fig.add_trace(go.Scatter(x=data["Date"], y=hot, mode="lines", line={"color": RISK_COLOR, "width": 1.6},
+                             hoverinfo="skip", showlegend=False, connectgaps=False))
+    fig.add_hline(y=1, line={"color": "rgba(255,255,255,0.3)", "width": 1, "dash": "dot"})
+    fig.add_hline(y=engine.RISK_HIGH, line={"color": "rgba(224,101,106,0.65)", "width": 1, "dash": "dash"})
+    last = data.iloc[-1]
+    fig.add_trace(go.Scatter(x=[last["Date"]], y=[last["ratio"]], mode="markers", marker={"color": RISK_COLOR, "size": 8},
+                             hoverinfo="skip", showlegend=False))
+    _style(fig, 170)
+    fig.update_layout(margin={"l": 6, "r": 6, "t": 8, "b": 22})
+    fig.update_xaxes(showgrid=False, tickformat="%Y", nticks=6)
+    top = max(4.0, float(data["ratio"].max()) * 1.05)
+    fig.update_yaxes(range=[0, top], tickvals=[1, 2, 3, 4], ticktext=["1배", "2배", "3배", "4배"], tickfont={"size": 10})
+    return fig
 
 
-def render_daily(view: engine.DailyView, status: engine.IndexStatus) -> None:
-    """Readings that move every day, so a turn is visible before month-end.
-    They never change the weight; the monthly rule stays the decision."""
-    rows = []
-    if view.trend:
-        rows.append(("추세 · 105·210일선",
-                     f"{signal_chip(view.trend, '매일 기준 ')} · 105일선 {fmt_pct(view.dist_short)} · 210일선 {fmt_pct(view.dist_long)}"))
-    if view.mom_total:
-        parts = " · ".join(f"{days // 21}개월 {fmt_pct(p)}" for days, p in view.momentum if p is not None)
-        rows.append(("흐름 · 1·3·6·12개월", f"<b>{view.mom_up}/{view.mom_total} 상승</b> · {parts}"))
-    rows.append(("출렁임 · 최근 20일", vol_text(view)))
-    body = "".join(f"<div class='kr-drow'><span class='k'>{k}</span><span class='v'>{v}</span></div>" for k, v in rows)
-
-    note = ""
-    if view.trend:
-        daily_w, month_w = engine.SIGNAL_WEIGHT[view.trend], status.final_weight
-        nxt = month_label(status.last_date.to_period("M"))
-        if daily_w > month_w:
-            note = (f"<div class='tj-note ok' style='margin:.7rem 0 0'>매일 기준으로는 {weight_text(daily_w)} 수준까지 회복 · "
-                    f"비중은 {nxt} 말 종가로 판정</div>")
-        elif daily_w < month_w:
-            note = (f"<div class='tj-note warn' style='margin:.7rem 0 0'>매일 기준으로는 {weight_text(daily_w)}로 약해짐 · "
-                    f"월말 전 하락 경고 ({nxt} 말 종가로 판정)</div>")
+def render_risk(daily: pd.DataFrame, status: engine.IndexStatus, is_stock: bool) -> None:
+    """Volatility warning: the only daily reading that told something on KOSPI's own
+    history. Reference only; the weight is unchanged."""
+    risk = engine.swing_risk(daily)
+    if not risk:
+        return
+    ratio, what = risk["ratio"], ("주가" if is_stock else "지수")
+    level = "평소 수준" if ratio < 1.3 else ("평소보다 큼" if ratio < engine.RISK_HIGH else "매우 큼")
+    tone = "warn" if ratio >= engine.RISK_HIGH else ""
+    head = (f"<b>흔들림 {level}</b> · 평소의 <b>{ratio:.1f}배</b> "
+            f"(최근 20일 하루 평균 ±{risk['day_now']:.1f}% · 평소 ±{risk['day_usual']:.1f}%)")
+    fact = ""
+    if risk["hot_days"] >= 20 and risk["hot_drop"] is not None:
+        fact = (f"과거 이 {what}가 평소의 2배 넘게 흔들린 날({risk['hot_days']:,}일) 중 "
+                f"<b>{risk['hot_drop']:.0f}%</b>는 3개월 안에 10% 넘게 더 빠졌습니다 "
+                f"(아무 날이나 {risk['base_drop']:.0f}%). 3개월 뒤 평균 등락은 {fmt_pct(risk['hot_avg'], 0)}로, "
+                f"크게 출렁이는 시기라는 뜻이지 꼭 떨어진다는 뜻은 아닙니다.")
     md(f"""
         <div class="kr-daily">
-          <div class="kr-zone-head"><span>매일 보는 보조 지표 · 비중은 바꾸지 않음</span>
-            <span>{ui.kdate(view.last_date)} 종가</span></div>
-          {body}{note}
+          <div class="kr-zone-head"><span>위험 경고 · 비중은 바꾸지 않음</span><span>{ui.kdate(daily['Date'].iloc[-1])} 종가</span></div>
+          <div class="tj-note {tone}" style="margin:.35rem 0 .45rem">{head}</div>
+          <div class="tj-caption">{fact}</div>
         </div>
     """)
+    st.plotly_chart(build_risk_chart(risk["series"]), use_container_width=True, config=PLOT_CONFIG,
+                    key=f"kr_risk_{status.key}")
+    md(f"<div class='tj-caption' style='margin:-.3rem 0 1.6rem'>노란선 = 그날의 흔들림 (평소 = 1배) · 빨강 = 2배 이상 · "
+       f"{risk['start']:%Y}년부터 이 {what}의 일봉 · 그날까지 데이터로만 계산</div>")
 
 
-def build_pmi_chart(frame: pd.DataFrame, label: str) -> go.Figure:
-    """Index 1-year change (left) and US manufacturing PMI (right), monthly."""
+def build_pmi_chart(frame: pd.DataFrame, label: str, kind: str = "pmi") -> go.Figure:
+    """Index 1-year change (left) and the backdrop series (right), monthly."""
+    cfg = MACRO[kind]
     x = frame["Month"].dt.to_timestamp(how="end").dt.normalize()
     fig = make_subplots(specs=[[{"secondary_y": True}]])
     fig.add_trace(go.Scatter(x=x, y=frame["yoy"], name=f"{label} 1년 등락률", mode="lines",
                              line={"color": MA5_COLOR, "width": 1.8},
                              hovertemplate=f"{label} 1년 %{{y:+.0f}}%<extra></extra>"), secondary_y=False)
-    fig.add_trace(go.Scatter(x=x, y=frame["pmi"], name="미국 제조업 PMI", mode="lines", connectgaps=False,
+    fig.add_trace(go.Scatter(x=x, y=frame["pmi"], name=cfg["name"], mode="lines", connectgaps=False,
                              line={"color": PMI_COLOR, "width": 1.8},
-                             hovertemplate="PMI %{y:.1f}<extra></extra>"), secondary_y=True)
+                             hovertemplate=cfg["name"] + " %{y:.1f}<extra></extra>"), secondary_y=True)
     fig.add_hline(y=0, line={"color": "rgba(76,141,240,0.35)", "width": 1}, secondary_y=False)
-    fig.add_hline(y=50, line={"color": "rgba(224,164,58,0.55)", "width": 1, "dash": "dash"}, secondary_y=True)
+    fig.add_hline(y=cfg["mid"], line={"color": "rgba(224,164,58,0.55)", "width": 1, "dash": "dash"}, secondary_y=True)
     _style(fig, 300)
     fig.update_layout(margin={"l": 6, "r": 6, "t": 34, "b": 22})
     fig.update_xaxes(showgrid=False, tickformat="%Y", nticks=6)
     # Line the two centres up (index 0% = PMI 50) so a turn in one sits next to a turn in the other.
     left = float(frame["yoy"].abs().max()) * 1.08 or 1.0
-    right = float((frame["pmi"] - 50).abs().max()) * 1.08 or 1.0
+    mid = cfg["mid"]
+    right = float((frame["pmi"] - mid).abs().max()) * 1.08 or 1.0
     step = 100 if left > 150 else (50 if left > 70 else 25)
     ticks = list(range(-int(left // step) * step, int(left) + 1, step))
     fig.update_yaxes(range=[-left, left], tickvals=ticks, ticktext=[f"{v:+d}%" if v else "0%" for v in ticks],
                      secondary_y=False, tickfont={"color": "rgba(76,141,240,0.85)", "size": 10})
-    fig.update_yaxes(range=[50 - right, 50 + right], tickvals=[40, 45, 50, 55, 60], showgrid=False,
+    fig.update_yaxes(range=[mid - right, mid + right], tickvals=cfg["ticks"], showgrid=False,
                      secondary_y=True, tickfont={"color": "rgba(224,164,58,0.9)", "size": 10})
     return fig
 
@@ -572,31 +606,39 @@ def josa(word: str, with_final: str, without_final: str) -> str:
 
 def render_pmi(status: engine.IndexStatus, daily: pd.DataFrame, day_key: str) -> None:
     """Business-cycle backdrop for an index. Reference only: never changes the weight."""
+    md("<div class='kr-section'>경기 배경 · 참고용</div>")
+    kind = st.radio("경기 지표", list(MACRO), format_func=lambda k: MACRO[k]["name"], horizontal=True,
+                    key=f"kr_macro_{status.key}", label_visibility="collapsed")
+    cfg = MACRO[kind]
     try:
-        pmi, live = load_pmi(day_key)
-        frame = engine.index_vs_pmi(daily, pmi)
+        series, live = load_macro(kind, day_key)
+        frame = engine.index_vs_pmi(daily, series)
     except Exception:
+        md("<div class='tj-caption'>경기 지표를 불러오지 못했습니다.</div>")
         return
     if frame["pmi"].notna().sum() < 36:
         return
-    label = status.label
+    label, name = status.label, cfg["name"]
     lag = engine.lead_lag(frame)
     latest = frame.dropna(subset=["pmi"]).iloc[-1]
-    md("<div class='kr-section'>경기 배경 · 미국 제조업 PMI</div>")
     lead = ""
     if lag and lag[0] > 0:
-        lead = (f"{josa(label, '이', '가')} PMI보다 <b>약 {lag[0]}개월 먼저</b> 움직였습니다 "
-                f"(같이 움직이는 정도 {lag[1]:.2f}). PMI가 나빠졌다고 나올 땐 주가가 이미 빠진 뒤인 경우가 많습니다.")
+        lead = (f"{josa(label, '이', '가')} {name}보다 <b>약 {lag[0]}개월 먼저</b> 움직였습니다 "
+                f"(같이 움직이는 정도 {lag[1]:.2f}). 지표가 나빠졌다고 나올 땐 주가가 이미 빠진 뒤인 경우가 많습니다.")
+    elif lag and lag[0] < 0:
+        lead = (f"{name}가 {label}보다 약 {-lag[0]}개월 먼저 움직였습니다 (같이 움직이는 정도 {lag[1]:.2f}).")
     elif lag:
-        lead = f"{josa(label, '과', '와')} PMI가 같이 움직이는 정도 {lag[1]:.2f} (어긋남 {lag[0]:+d}개월)."
-    md(f"<div class='tj-caption' style='margin:-.1rem 0 .3rem'>PMI 50 위 = 미국 제조업 확장, 아래 = 위축 · "
-       f"최근 발표 {latest['Month'].year}년 {latest['Month'].month}월 <b>{latest['pmi']:.1f}</b> · 그달 {label} 1년 등락 {fmt_pct(latest['yoy'], 0)}"
-       f"<br>{lead}<br>두 선의 가운데(0% · 50)를 맞춰 그렸습니다.</div>")
-    st.plotly_chart(build_pmi_chart(frame, label), use_container_width=True, config=PLOT_CONFIG, key="kr_pmi")
-    stale = "" if live else " · 원본 연결 실패, 저장본 표시"
-    md("<div class='tj-caption' style='margin-top:-.2rem'>참고용 · 비중 규칙에는 쓰지 않음: 2005~2026 검증에서 PMI를 규칙에 더하면 "
+        lead = (f"{josa(label, '과', '와')} {name}가 <b>거의 같은 시기</b>에 움직였습니다 "
+                f"(같이 움직이는 정도 {lag[1]:.2f}). 미리 알려 주는 신호는 아닙니다.")
+    md(f"<div class='tj-caption' style='margin:-.1rem 0 .3rem'>{cfg['read']} · "
+       f"최근 {latest['Month'].year}년 {latest['Month'].month}월 <b>{latest['pmi']:.1f}</b> · 그달 {label} 1년 등락 {fmt_pct(latest['yoy'], 0)}"
+       f"<br>{lead}<br>두 선의 기준(0% · {cfg['mid']:g})을 같은 높이에 맞춰 그렸습니다.</div>")
+    st.plotly_chart(build_pmi_chart(frame, label, kind), use_container_width=True, config=PLOT_CONFIG,
+                    key=f"kr_pmi_{status.key}_{kind}")
+    stale = "오늘 자동 갱신" if live else "원본 연결 실패 · 저장본 표시"
+    md("<div class='tj-caption' style='margin-top:-.2rem'>비중 규칙에는 쓰지 않음: 2005~2026 검증에서 PMI를 규칙에 더하면 "
        "(50 미만 회피·역발상·하락 시 감축 모두) 코스피·코스닥 성과가 좋아지지 않았습니다 · "
-       f"자료: ISM Report On Business (집계 github.com/Mo-Heidari1/macro-dashboard){stale}</div>")
+       f"자료: {cfg['source']} · {stale}</div>")
 
 
 def render_rule() -> None:
@@ -618,13 +660,14 @@ def render_rule() -> None:
             판단하는 날이 하루만 달라도 결과가 크게 바뀝니다. 그래서 '월말' 대신 21거래일 단위로 판단일을 21가지로 바꿔 돌린
             범위를 함께 표시합니다(Hoffstein·Faber·Braun, Rebalance Timing Luck). 대표 수치가 범위 위쪽이면 판단일 운이 섞인 것입니다.
             추세 규칙은 대체로 <b>수익보다 낙폭을 줄이는 도구</b>입니다(Faber 2007 · Zakamulin 2018).<br><br>
-            <b>매일 보는 보조 지표 (비중은 바꾸지 않음)</b><br>
-            월말 판정 사이에도 흐름이 보이도록 매일 갱신합니다.<br>
-            · 추세: 105·210거래일 평균(≈5·10개월선의 일간판)으로 같은 규칙을 매일 적용했을 때의 비중.
-            일간 신호는 헛신호가 더 많아 판정 대신 경고로만 씁니다.<br>
-            · 흐름: 1·3·6·12개월 수익률 중 플러스인 개수. 여러 기간을 함께 보면 한 기간보다 잡음이 적습니다(Levine·Pedersen 2016).<br>
-            · 출렁임: 최근 20일 변동성 ÷ 평소(1년 변동성 중앙값). 변동성이 클 때 큰 손실이 몰립니다(Moreira·Muir 2017 · Harvey 외 2018).<br>
-            · 매일 기준과 월 비중이 다르면 위에 '회복' 또는 '하락 경고'로 표시합니다.<br><br>
+            <b>위험 경고 · 흔들림 (비중은 바꾸지 않음)</b><br>
+            최근 20일 하루 등락폭 ÷ 평소(그날까지의 1년 단위 흔들림 중간값). 코스피 2004~2026에서 평소의 2배 넘게 흔들린 날은
+            45%가 3개월 안에 10% 넘게 더 빠졌습니다(아무 날 20%). 다만 하락장 몇 번(2008·2020·2024·2026)의 기록이라 참고용입니다.<br>
+            같은 방식으로 확인한 추세(105·210일선, 24% 대 20%)와 1·3·6·12개월 수익률(22% 대 20%)은 차이가 거의 없어 표시하지 않습니다.
+            월말 판정을 매일 판정으로 바꾸는 것도 시험했지만 코스피는 여유폭에 따라 결과가 흔들렸고 코스닥은 나빠져, 월말 판정을 유지합니다.<br><br>
+            <b>경기 배경 (참고용)</b><br>
+            미국 ISM 제조업 PMI와 한국 OECD 경기선행지수를 지수 1년 등락률과 함께 표시합니다. 코스피는 PMI보다 약 3개월 먼저,
+            한국 경기선행지수와는 거의 같은 시기에 움직였습니다. 규칙에 더해도 성과가 좋아지지 않아 비중에는 쓰지 않습니다.<br><br>
             <b>시장 필터 (개별 종목)</b><br>
             종목의 비중은 그 종목이 속한 시장(코스피 또는 코스닥)의 비중을 넘지 않습니다. 지수가 50%면 종목도 최대 50%,
             0%면 0%. 현재 상장 종목 무작위 100개씩 두 번 확인했을 때, 규칙을 써도 손해 보는 종목이 약 49% → 38%,
@@ -1067,7 +1110,7 @@ def render_upper(statuses: dict, dailies: dict, monthly_by_key: dict, keys: list
         md(backtest_line(backtests))
 
     try:
-        render_daily(engine.daily_view(daily), status)
+        render_risk(daily, status, target.is_stock)
     except Exception:
         pass
 

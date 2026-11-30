@@ -48,3 +48,32 @@ def test_lead_lag_needs_history():
     frame = pd.DataFrame({"Month": pd.period_range("2020-01", periods=10, freq="M"),
                           "yoy": np.arange(10.0), "pmi": np.arange(10.0)})
     assert eng.lead_lag(frame) is None
+
+
+def test_ism_release_titles_parse():
+    html = ('<a href="/news-releases/manufacturing-pmi-at-55-5-october-2026-ism-manufacturing-pmi-report-302925617.html">'
+            '<a href="/news-releases/manufacturing-pmi-at-48-7-january-2026-ism-report-1.html">'
+            '<a href="/news-releases/services-pmi-at-52-0-october-2026-ism-services-pmi-report-1.html">')
+    pmi = eng.parse_ism_releases(html)
+    assert pmi.to_dict() == {pd.Period("2026-01", "M"): 48.7, pd.Period("2026-10", "M"): 55.5}   # services ignored
+    assert eng.parse_ism_releases("<html></html>").empty
+
+
+def test_fred_and_bundled_cli_parse():
+    fred = eng.parse_fred_csv("observation_date,KORLOLITOAASTSAM\n2026-09-01,102.22\n2026-10-01,101.98\n")
+    assert fred[pd.Period("2026-10", "M")] == 101.98
+    bundled = eng.parse_fred_csv((ROOT / "korea_cli.csv").read_text(encoding="utf-8"))
+    assert len(bundled) > 400 and bundled.between(80, 120).all()
+
+
+def test_swing_risk_counts_wild_days():
+    rng = np.random.default_rng(3)
+    rets = rng.normal(0.0003, 0.01, 2500)
+    rets[1500:1540] = rng.normal(-0.004, 0.04, 40)          # one wild stretch, 4x the usual
+    daily = pd.DataFrame({"Date": pd.bdate_range("2010-01-04", periods=2500), "Close": 100 * np.cumprod(1 + rets)})
+    risk = eng.swing_risk(daily)
+    assert risk["hot_days"] > 0 and 0 <= risk["base_drop"] <= 100
+    assert 0.5 < risk["ratio"] < 1.6                         # calm again at the end
+    ratio = eng.swing_ratio(daily)
+    pd.testing.assert_series_equal(ratio.iloc[:2000], eng.swing_ratio(daily.iloc[:2000]))   # no look-ahead
+    assert eng.swing_risk(daily.iloc[:300]) is None
