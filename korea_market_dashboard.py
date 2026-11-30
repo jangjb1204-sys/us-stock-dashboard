@@ -7,7 +7,7 @@ korea_signal_engine.py; this file only fetches (cached) and draws.
 from __future__ import annotations
 
 from dataclasses import dataclass, replace
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 from html import escape
 from io import StringIO
 import os
@@ -96,7 +96,10 @@ div[data-testid="stColumn"]:has([class*="st-key-kr_card_"]):hover .kr-panel:not(
 .kr-bt {{ margin:-0.9rem 0 1.9rem; color:rgba(255,255,255,.46); font-size:.8rem; font-variant-numeric:tabular-nums; }}
 .kr-bt b {{ color:{ui.TEXT}; font-weight:600; }}
 .kr-bt .sep {{ margin:0 8px; color:rgba(255,255,255,.22); }}
-.st-key-kr_range div[role="radiogroup"] {{ margin-left:auto; }}
+.st-key-kr_range div[role="radiogroup"], [class*="st-key-kr_flow_range"] div[role="radiogroup"] {{ margin-left:auto; }}
+[class*="st-key-kr_flow_range"] label[data-testid="stRadioOption"] {{ min-height:30px!important; height:30px!important; padding:0 10px!important; }}
+.kr-pick {{ margin:.9rem 0 .2rem; padding:12px 0 0; border-top:1px solid rgba(242,245,248,.35); }}
+.kr-pick-head {{ color:{ui.MUTED}; font-size:.75rem; margin-bottom:.45rem; }}
 [class*="st-key-kr_rr_"] div[role="radiogroup"], [class*="st-key-kr_mr_"] div[role="radiogroup"] {{ margin-left:auto; }}
 [class*="st-key-kr_rr_"] label[data-testid="stRadioOption"], [class*="st-key-kr_mr_"] label[data-testid="stRadioOption"] {{ min-height:28px!important; height:28px!important; padding:0 9px!important; }}
 .st-key-kr_range label[data-testid="stRadioOption"] {{ min-height:30px!important; height:30px!important; padding:0 10px!important; }}
@@ -145,7 +148,25 @@ div[data-testid="stHorizontalBlock"]:has([class*="st-key-kr_card_"]) > div[data-
 
 # ── Data (cached) ──────────────────────────────────────────────────────────────
 # day_key (the KST date) is part of every cache key so each new day refetches.
-@st.cache_data(show_spinner=False, ttl=CACHE_TTL_SECONDS)
+# Prices use live_key(): the same date outside market hours, a 10-minute bucket while KRX is open.
+LIVE_MINUTES = 10
+
+
+def live_key(day_key: str) -> str:
+    if not engine.krx_open_now():
+        return day_key
+    now = datetime.now(engine.KST)
+    return f"{day_key}T{now.hour:02d}{now.minute // LIVE_MINUTES}"
+
+
+def live_label() -> str:
+    """'10:40 기준 · 장중' while KRX is open (prices refresh every 10 minutes), else ''."""
+    if not engine.krx_open_now():
+        return ""
+    now = datetime.now(engine.KST)
+    m = now.minute // LIVE_MINUTES * LIVE_MINUTES
+    return f"{now.hour:02d}:{m:02d} 기준 · 장중"
+@st.cache_data(show_spinner=False, ttl=CACHE_TTL_SECONDS, max_entries=200)
 def load_history(symbol: str, start_year: int, day_key: str) -> tuple[pd.DataFrame, dict]:
     return engine.fetch_history(symbol, start_year)
 
@@ -239,6 +260,8 @@ def load_macro(kind: str, day_key: str) -> tuple[pd.Series, bool]:
 
 kr_list_component = components.declare_component(
     "kr_list", path=str(Path(__file__).resolve().parent / "kr_list_component"))
+kr_flow_component = components.declare_component(
+    "kr_flow", path=str(Path(__file__).resolve().parent / "kr_flow_component"))
 SCAN_BASE = os.environ.get("KR_SCAN_BASE") or "https://raw.githubusercontent.com/jangjb1204-sys/us-stock-dashboard/kr-scans/"
 SCAN_FILES = {"stock": "kr_top100_latest.csv", "etf": "kr_etf30_latest.csv"}
 ETF_KIND_LABEL = {"index": "지수형", "leverage": "레버리지", "inverse": "인버스", "own": "섹터·해외"}
@@ -276,6 +299,23 @@ def load_prev_top100(day: str) -> pd.DataFrame:
         except Exception:
             continue
     return pd.DataFrame()
+
+
+@st.cache_data(show_spinner=False, ttl=60 * LIVE_MINUTES)
+def load_live_top(bucket: str) -> pd.DataFrame:
+    """Today's top-100 by trading value straight from Naver (market hours only)."""
+    try:
+        return engine.live_top(100)
+    except Exception:
+        return pd.DataFrame()
+
+
+def merge_scan(live: pd.DataFrame, scan: pd.DataFrame) -> pd.DataFrame:
+    """Live ranking with the scan's theme and signals for the names the scan has."""
+    if scan.empty:
+        return live
+    keep = [c for c in ("code", "theme", "weight", "next_weight", "status") if c in scan]
+    return live.merge(scan[keep].drop_duplicates("code"), on="code", how="left")
 
 
 @st.cache_data(show_spinner=False, ttl=CACHE_TTL_SECONDS)
@@ -492,7 +532,9 @@ def build_price_chart(monthly: pd.DataFrame, daily: pd.DataFrame, status: engine
     for level, color, name in ((status.green_above, LINE_FULL, "100%"), (status.red_below, LINE_NONE, "50%")):
         fig.add_trace(go.Scatter(x=[seg0, month_end], y=[level, level], mode="lines", line={"color": color, "width": 2},
                                  hovertemplate=f"이달 말 {name} 선 {level:,.{digits}f}<extra></extra>", showlegend=False))
-        fig.add_annotation(x=month_end, y=level, xanchor="right", yanchor="bottom", yshift=1, showarrow=False,
+        # 100% label above its line, 50% label below its line, so close lines never print on top of each other
+        fig.add_annotation(x=month_end, y=level, xanchor="right", yanchor="bottom" if name == "100%" else "top",
+                           yshift=1 if name == "100%" else -1, showarrow=False,
                            text=f"{name} 선 {level:,.0f}", font={"size": 10, "color": color},
                            bgcolor="rgba(5,7,11,0.75)", borderpad=1)
     fig.add_trace(go.Scatter(x=[status.last_date], y=[status.last_close], mode="markers",
@@ -564,7 +606,7 @@ def weather_card(status: engine.IndexStatus, selected: bool, tag: str = "", anch
         proj = f"{live} 예상 {weight_text(engine.SIGNAL_WEIGHT[status.live_signal])} · "
     cap = ""
     if status.uncapped_weight is not None and status.final_weight < status.uncapped_weight:
-        cap = (f"<br>{escape(status.market_label or '지수')}가 {weight_text(status.market_weight)}라 이 종목도 "
+        cap = (f"<br>{escape(josa(status.market_label or '지수', '이', '가'))} {weight_text(status.market_weight)}라 이 종목도 "
                f"{weight_text(status.final_weight)} (자체 신호 {weight_text(status.uncapped_weight)})")
     name = escape(status.label) + (f" · {escape(tag)}" if tag else "")
     return (f"<div class='kr-wcard{' sel' if selected else ''}'{' id=\'kr-detail\'' if anchor else ''}>"
@@ -617,6 +659,38 @@ def theme_summary(data: pd.DataFrame, sectors: dict | None = None, top: int = 8)
     out = (frame.groupby("_t", sort=False)
            .agg(value=("value_mil", "sum"), chg=("change_pct", "mean"), n=("name", "count"), lead=("name", "first"))
            .sort_values("value", ascending=False).head(top).reset_index().rename(columns={"_t": "theme"}))
+    return out
+
+
+def flow_row(r) -> dict:
+    """One tappable name for the flow component."""
+    ok = getattr(r, "status", "ok") == "ok"
+    w = getattr(r, "weight", None)
+    n = getattr(r, "next_weight", None)
+    theme = getattr(r, "theme", "")
+    theme = theme if isinstance(theme, str) and theme.lower() != "nan" else ""
+    chg = float(r.change_pct) if pd.notna(r.change_pct) else 0.0
+    return {"code": str(r.code), "name": str(r.name), "market": str(getattr(r, "market", "") or ""),
+            "chg": round(chg, 2), "rank": int(r.rank), "sub": " · ".join(x for x in (theme, f"거래대금 {fmt_value_mil(r.value_mil)}") if x),
+            "w": weight_text(float(w)) if ok and pd.notna(w) else "",
+            "theme": theme, "value": fmt_value_mil(r.value_mil),
+            "n": weight_text(float(n)) if ok and pd.notna(n) else ""}
+
+
+def theme_payload(data: pd.DataFrame, sectors: dict | None = None, top: int = 8) -> list[dict]:
+    """Theme tiles with the names inside each, biggest trading value first."""
+    themes = theme_summary(data, sectors, top)
+    if themes.empty:
+        return []
+    frame = data.copy()
+    theme = frame["theme"] if "theme" in frame else pd.Series("", index=frame.index)
+    theme = theme.where(theme.astype(str).str.strip().ne("") & theme.notna(), None)
+    frame["_t"] = theme.fillna(frame["code"].astype(str).map(sectors or {})).replace("", None)
+    out = []
+    for t in themes.itertuples():
+        members = frame[frame["_t"] == t.theme].sort_values("value_mil", ascending=False)
+        out.append({"theme": str(t.theme), "value": float(t.value), "chg": round(float(t.chg), 2), "n": int(t.n),
+                    "lead": str(t.lead), "rows": [flow_row(r) for r in members.itertuples()]})
     return out
 
 
@@ -1208,7 +1282,7 @@ def resolve_search(query: str, today: date, day_key: str) -> Target | None:
 
     with st.spinner(f"{pick['name'] or pick['code']} 불러오는 중"):
         try:
-            found = load_stock(pick["code"], pick.get("market") or "", day_key)
+            found = load_stock(pick["code"], pick.get("market") or "", live_key(day_key))
         except Exception:
             found = None
     if found is None:
@@ -1247,25 +1321,28 @@ _fragment = getattr(st, "fragment", None) or (lambda func: func)
 
 
 @_fragment
-def render_charts(status: engine.IndexStatus, daily: pd.DataFrame, monthly: pd.DataFrame, digits: int, today: date) -> None:
+def render_charts(status: engine.IndexStatus, daily: pd.DataFrame, monthly: pd.DataFrame, digits: int, today: date,
+                  key: str = "kr_range") -> None:
     """The combined chart with its own range picker (like the US page);
     changing the range reruns only this part."""
-    label = st.radio("기간", list(RANGE_YEARS), index=1, horizontal=True, key="kr_range",
+    label = st.radio("기간", list(RANGE_YEARS), index=1, horizontal=True, key=key,
                      label_visibility="collapsed")
     years = RANGE_YEARS[label]
     if years <= DAILY_CHART_MAX_YEARS:
         st.plotly_chart(build_price_chart(monthly, daily, status, months=int(round(years * 12)), digits=digits),
-                        use_container_width=True, config=PLOT_CONFIG)
+                        use_container_width=True, config=PLOT_CONFIG, key=f"{key}_chart_{status.key}")
+        band = "그달 주식 비중" if status.key in engine.INDEXES else "그달 종목 자체 신호 (지수 필터 전)"
         md("<div class='tj-caption' style='margin-top:-.2rem'>선 = 매일 종가 · 점 = 월말 종가(판정하는 날) · "
-           "배경 = 그달 주식 비중 · 오른쪽 두 선 = 이달 말 종가가 넘어야 하는 값 · 노란 점 = 오늘</div>")
+           f"배경 = {band} · 오른쪽 두 선 = 이달 말 종가가 넘어야 하는 값 · 노란 점 = 오늘</div>")
     else:
         st.plotly_chart(build_combined_chart(monthly, daily, status, years=int(years), digits=digits),
-                        use_container_width=True, config=PLOT_CONFIG)
+                        use_container_width=True, config=PLOT_CONFIG, key=f"{key}_mchart_{status.key}")
         md(signal_key_html())
     export = monthly.copy()
     export["Month"] = export["Month"].astype(str)
     export["Date"] = pd.to_datetime(export["Date"]).dt.strftime("%Y-%m-%d")
     st.download_button(
+        key=f"{key}_csv_{status.key}",
         label="월별 기록 CSV",
         data=export.to_csv(index=False, encoding="utf-8-sig"),
         file_name=f"{status.key}_monthly_signals_{today:%Y%m%d}.csv",
@@ -1289,7 +1366,7 @@ def main() -> None:
     with st.spinner("불러오는 중"):
         for key in engine.INDEXES:
             try:
-                daily = load_daily(key, day_key)
+                daily = load_daily(key, live_key(day_key))
                 if daily.empty:
                     raise ValueError("empty")
                 dailies[key] = daily
@@ -1301,7 +1378,8 @@ def main() -> None:
     updated = max((s.last_date for s in statuses.values()), default=None)
     hero_slot.markdown(ui.hero_html(
         "Korea Market Signals",
-        (f"{ui.kdate(updated)} 종가" + (f" · {closed}" if (closed := closed_weekdays_text(updated, today)) else ""))
+        (f"{ui.kdate(updated)} {live_label()}" if live_label() else
+         f"{ui.kdate(updated)} 종가" + (f" · {closed}" if (closed := closed_weekdays_text(updated, today)) else ""))
         if updated is not None else "불러오기 실패",
         dot="live" if statuses else "closed", self_key="korea",
     ), unsafe_allow_html=True)
@@ -1332,7 +1410,7 @@ def main() -> None:
         searching = render_upper(statuses, dailies, monthly_by_key, keys, today, day_key)
     if not searching:
         with flow:
-            render_flow(day_key)
+            render_flow(day_key, statuses, today)
         with more:
             render_more(statuses, dailies, monthly_by_key, today, day_key)
     else:
@@ -1346,12 +1424,12 @@ def render_upper(statuses: dict, dailies: dict, monthly_by_key: dict, keys: list
     search is showing, in which case the stock's own detail is drawn here."""
     searching = bool(str(st.session_state.get("kr_query") or "").strip())
     updated = max(s.last_date for s in statuses.values())
-    md(step_head(1, "시장 날씨", f"{ui.kdate(updated)} 종가"))
+    md(step_head(1, "시장 날씨", live_label() or f"{ui.kdate(updated)} 종가"))
     for col, key in zip(st.columns(len(keys), gap="small"), keys):
         with col:
             md(weather_card(statuses[key], selected=(key == st.session_state["kr_index"] and not searching)))
             st.button(f"{engine.INDEXES[key]['label']} 보기", key=f"kr_card_{key}", on_click=pick_index, args=(key,))
-    md(risk_line({k: load_risk(k, day_key) for k in keys}))
+    md(risk_line({k: load_risk(k, live_key(day_key)) for k in keys}))
 
     query = st.text_input(
         "종목 · ETF 검색", key="kr_query", label_visibility="collapsed",
@@ -1377,39 +1455,122 @@ def render_upper(statuses: dict, dailies: dict, monthly_by_key: dict, keys: list
     return True
 
 
-def render_flow(day_key: str) -> None:
-    """Steps 2-3 from today's top-100 scan: themes the money went to, and climbers."""
-    data = load_top100("stock")
+def stock_target(code: str, name: str, market: str, statuses: dict, today: date, day_key: str) -> Target | None:
+    """A name tapped in the flow, as a Target with the same market filter as the list."""
+    found = load_stock(code, market, live_key(day_key))
+    if found is None:
+        return None
+    status = engine.current_status(code, found["daily"], today, label=name or found["yahoo_name"])
+    if market in statuses:
+        status = engine.cap_to_market(status, statuses[market])
+    monthly = engine.monthly_signals(found["daily"], today).dropna(subset=["Signal"])
+    return Target(status, found["daily"], monthly, found["symbol"], engine.STOCK_START_YEAR, market or None)
+
+
+def close_flow_pick() -> None:
+    st.session_state.pop("kr_flow_pick", None)
+
+
+def render_flow_pick(source: str, statuses: dict, today: date, day_key: str) -> None:
+    """The tapped name's card, swing and month-end chart, right under the list it came from."""
+    pick = st.session_state.get("kr_flow_pick")
+    if not pick or pick.get("source") != source:
+        return
+    with st.spinner(f"{pick['name']} 불러오는 중"):
+        try:
+            target = stock_target(pick["code"], pick["name"], pick.get("market", ""), statuses, today, day_key)
+        except engine.HistoryTooShort:
+            md(f"<div class='tj-caption'>{escape(pick['name'])} · 데이터 부족 (상장 1년 미만)</div>")
+            return
+        except Exception:
+            target = None
+    if target is None:
+        md(f"<div class='tj-caption'>{escape(pick['name'])} 시세를 불러오지 못했습니다.</div>")
+        return
+    status = target.status
+    md(f"<div class='kr-pick' id='kr-flow-pick'><div class='kr-pick-head'>선택한 종목 · 월말 종가 전략</div>"
+       f"{weather_card(status, selected=True, tag=market_text(target.market))}</div>")
+    try:
+        md(stock_risk_line(engine.swing_risk(target.daily)))
+    except Exception:
+        pass
+    md("<div style='height:.5rem'></div>")
+    render_charts(status, target.daily, target.monthly, price_digits(status.key), today, key=f"kr_flow_range_{source}")
+    st.button("닫기", key=f"kr_flow_close_{source}", on_click=close_flow_pick)
+
+
+def take_flow_pick(picked, source: str) -> None:
+    if isinstance(picked, dict) and picked.get("nonce") and picked.get("nonce") != st.session_state.get(f"_kr_flow_nonce_{source}"):
+        st.session_state[f"_kr_flow_nonce_{source}"] = picked["nonce"]
+        st.session_state["kr_flow_pick"] = {"code": str(picked.get("code")), "name": str(picked.get("name") or ""),
+                                            "market": str(picked.get("market") or ""), "source": source}
+
+
+def render_flow(day_key: str, statuses: dict | None = None, today: date | None = None) -> None:
+    """Steps 2-3 from today's top-100 scan: themes the money went to, and climbers.
+    Tapping a name shows its month-end chart right below."""
+    statuses = statuses or {}
+    today = today or engine.kst_today()
+    scan = load_top100("stock")
+    data, live = scan, live_label()
+    scan_day = pd.Timestamp(scan["date"].iloc[0]).date() if not scan.empty else None
+    now = datetime.now(engine.KST)
+    # After the close the daily scan often arrives hours late: until it does, rank from Naver too.
+    if not live and engine.is_krx_trading_day(today) and (now.hour, now.minute) >= engine.KRX_CLOSE \
+            and (scan_day is None or scan_day < today):
+        live = f"{ui.kdate(today)} 마감"
+    if live:
+        fresh = load_live_top(live_key(day_key) if engine.krx_open_now() else f"{day_key}-close")
+        if not fresh.empty:
+            data = merge_scan(fresh, scan)
+            data["date"] = today.isoformat()
+        else:
+            live = ""
     if data.empty:
         return
     day = pd.Timestamp(data["date"].iloc[0])
+    when = live if live else f"{ui.kdate(day)} 마감"
     try:
         sectors = sector_map(day_key)
     except Exception:
         sectors = {}
-    themes = theme_summary(data, sectors)
-    if not themes.empty:
-        md(step_head(2, "오늘 돈이 몰린 테마", f"{ui.kdate(day)} 거래대금 상위 100"))
-        md(theme_map_html(themes))
-        md("<div class='tj-caption' style='margin-top:.4rem'>크기 = 거래대금 · 색 = 평균 등락률 (파랑 상승 · 빨강 하락) · "
-           "장 마감 후 하루 한 번 갱신 · 지금 돈이 몰린 곳이지, 앞으로 오른다는 근거는 아님</div>")
-    prev = load_prev_top100(str(day.date()))
+    # Both lists' latest taps are read before anything is drawn, so a tap in the
+    # second list never leaves the first list's chart on screen in the same run.
+    for source in ("themes", "jumps"):
+        take_flow_pick(st.session_state.get(f"kr_flow_{source}"), source)
+    selected = (st.session_state.get("kr_flow_pick") or {}).get("code", "")
+    themes = theme_payload(data, sectors)
+    if themes:
+        md(step_head(2, "오늘 돈이 몰린 테마", f"{when} · 거래대금 상위 100"))
+        picked = kr_flow_component(mode="themes", themes=themes, selected=selected, key="kr_flow_themes", default=None)
+        take_flow_pick(picked, "themes")
+        md("<div class='tj-caption' style='margin-top:.2rem'>크기 = 거래대금 · 색 = 평균 등락률 (파랑 상승 · 빨강 하락) · "
+           f"{'장중 10분마다 갱신' if engine.krx_open_now() else '장 마감 후 갱신'} · 지금 돈이 몰린 곳이지, 앞으로 오른다는 근거는 아님</div>")
+        render_flow_pick("themes", statuses, today, day_key)
+    # previous session: the scan itself when it is from an earlier day (intraday), else the scan before it
+    if not scan.empty and pd.Timestamp(scan["date"].iloc[0]).date() < day.date():
+        prev = scan
+    else:
+        prev = load_prev_top100(str(day.date()))
     jumps = rank_jumps(data, prev)
     prev_day = ui.kdate(pd.Timestamp(prev["date"].iloc[0])) if not prev.empty else ""
-    md(step_head(3, "거래대금 순위 급상승", f"{prev_day} → {ui.kdate(day)}" if prev_day else ""))
+    md(step_head(3, "거래대금 순위 급상승", f"{prev_day} → {live or ui.kdate(day)}" if prev_day else ""))
     if prev.empty:
         md("<div class='tj-caption'>전날 순위 자료 없음</div>")
     elif jumps.empty:
         md("<div class='tj-caption'>15계단 넘게 오른 종목 없음</div>")
     else:
-        md(jumps_html(jumps))
+        rows = [{**flow_row(r), "prev": int(r.prev)} for r in jumps.itertuples()]
+        picked = kr_flow_component(mode="jumps", rows=rows, selected=selected, key="kr_flow_jumps", default=None)
+        take_flow_pick(picked, "jumps")
+        render_flow_pick("jumps", statuses, today, day_key)
 
 
 def render_more(statuses: dict, dailies: dict, monthly_by_key: dict, today: date, day_key: str) -> None:
     """Everything else, folded: the selected index's chart, swing, backdrop, rule."""
     key = st.session_state["kr_index"]
     status, daily, monthly = statuses[key], dailies[key], monthly_by_key[key]
-    risk = load_risk(key, day_key)
+    risk = load_risk(key, live_key(day_key))
     md(step_head(None, "더 보기", f"{status.label} · 위 카드로 바꾸기"))
     with st.expander(f"가격과 비중 차트 · {status.label}"):
         render_detail(status, today, "")

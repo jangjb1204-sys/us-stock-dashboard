@@ -974,3 +974,60 @@ def swing_risk(daily: pd.DataFrame) -> dict | None:
         "start": pd.Timestamp(daily["Date"].iloc[0]),
         "series": pd.DataFrame({"Date": daily["Date"].reset_index(drop=True), "ratio": ratio}),
     }
+
+
+# ── Live trading-value ranking (Naver, during market hours) ───────────────────
+# The daily scan (GitHub Actions) runs once after the close and often starts
+# hours late, so the page ranks today's trading value itself while the market is
+# open. Signals for these names still come from the scan (or are computed on tap).
+NAVER_RANK_URL = "https://m.stock.naver.com/api/stocks/marketValue/{market}"
+NAVER_HEADERS = {"User-Agent": "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15",
+                 "Referer": "https://m.stock.naver.com/"}
+FUND_NAME = r"ETN|ETF|KODEX|TIGER|KBSTAR|RISE |ACE |SOL |HANARO|PLUS |KOSEF|ARIRANG"
+KRX_OPEN, KRX_CLOSE = (9, 0), (15, 40)      # a little past 15:30 so the closing auction is caught
+
+
+def krx_open_now(now: datetime | None = None) -> bool:
+    now = (now or datetime.now(KST)).astimezone(KST)
+    if not is_krx_trading_day(now.date()):
+        return False
+    return KRX_OPEN <= (now.hour, now.minute) < KRX_CLOSE
+
+
+def _naver_page(market: str, page: int, size: int = 100) -> dict:
+    resp = requests.get(NAVER_RANK_URL.format(market=market), params={"page": page, "pageSize": size},
+                        headers=NAVER_HEADERS, timeout=12)
+    resp.raise_for_status()
+    return resp.json()
+
+
+def parse_naver_stocks(items: list[dict], market: str) -> list[dict]:
+    num = lambda v: pd.to_numeric(str(v).replace(",", ""), errors="coerce") if v is not None else np.nan
+    return [{"code": str(it.get("itemCode") or "").zfill(6), "name": it.get("stockName") or "", "market": market,
+             "end_type": str(it.get("stockEndType") or ""), "close": num(it.get("closePrice")),
+             "change_pct": num(it.get("fluctuationsRatio")), "value_mil": num(it.get("accumulatedTradingValue")),
+             "trade_time": str(it.get("localTradedAt") or "")} for it in items]
+
+
+def live_top(n: int = 100, workers: int = 8) -> pd.DataFrame:
+    """Today's stocks (no ETF/ETN) ranked by accumulated trading value, both markets."""
+    from concurrent.futures import ThreadPoolExecutor
+    rows = []
+    for market in ("KOSPI", "KOSDAQ"):
+        first = _naver_page(market, 1)
+        rows += parse_naver_stocks(first.get("stocks") or [], market)
+        pages = range(2, min(int(np.ceil((first.get("totalCount") or 0) / 100)), 40) + 1)
+        with ThreadPoolExecutor(max_workers=workers) as pool:
+            for payload in pool.map(lambda p: _naver_page(market, p), pages):
+                rows += parse_naver_stocks(payload.get("stocks") or [], market)
+    return rank_live(pd.DataFrame(rows), n)
+
+
+def rank_live(frame: pd.DataFrame, n: int = 100) -> pd.DataFrame:
+    if frame.empty:
+        return frame
+    fund = frame["end_type"].str.lower().isin({"etf", "etn"}) | frame["name"].str.contains(FUND_NAME, regex=True)
+    frame = frame[~fund & (frame["code"].str.len() == 6)].dropna(subset=["value_mil"])
+    frame = frame.sort_values("value_mil", ascending=False).drop_duplicates("code").head(n).reset_index(drop=True)
+    frame.insert(0, "rank", range(1, len(frame) + 1))
+    return frame
