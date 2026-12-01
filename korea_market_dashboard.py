@@ -680,7 +680,7 @@ def index_panel(status: engine.IndexStatus, tag: str | None = None, selected: bo
     return f"""
       <div class="kr-panel{' sel' if selected else ''}">
         <div class="top"><span>{escape(name)}</span><span>{month_label(status.confirmed_month + 1)} 비중 · {month_label(status.confirmed_month)} 말 확정</span></div>
-        <div class="weight">{weight_text(status.final_weight)}<small>주식 · 현금 {weight_text(cash)}</small></div>
+        <div class="weight">{weight_text(status.final_weight)}<small>주식 · CD금리 {weight_text(cash)}</small></div>
         <div class="meta">{meta}</div>
       </div>
     """
@@ -702,6 +702,15 @@ def next_step_text(status: engine.IndexStatus) -> str:
     return f"50%로 내려가는 선까지 <b>{up(green)}</b>"
 
 
+def idle_text(weight: float) -> str:
+    """Where the money not in stocks goes: a CD/KOFR rate ETF, not idle cash."""
+    if weight <= 0:
+        return "주식 · 나머지 CD금리"
+    if weight < 1:
+        return f"주식 · {weight_text(1 - weight)} CD금리"
+    return "주식"
+
+
 def weather_card(status: engine.IndexStatus, selected: bool, tag: str = "", anchor: bool = False) -> str:
     nxt = month_label(status.confirmed_month + 1)
     live = month_label(status.last_date.to_period("M") + 1)
@@ -716,7 +725,7 @@ def weather_card(status: engine.IndexStatus, selected: bool, tag: str = "", anch
     name = escape(status.label) + (f" · {escape(tag)}" if tag else "")
     return (f"<div class='kr-wcard{' sel' if selected else ''}'{' id=\'kr-detail\'' if anchor else ''}>"
             f"<div class='n'><span>{name}</span><span>{nxt} 비중</span></div>"
-            f"<div class='w'>{weight_text(status.final_weight)}<small>{'현금' if status.final_weight == 0 else '주식'}</small></div>"
+            f"<div class='w'>{weight_text(status.final_weight)}<small>{idle_text(status.final_weight)}</small></div>"
             f"<div class='g'>{proj}{next_step_text(status)}{heat}{cap}</div></div>")
 
 
@@ -1099,10 +1108,15 @@ def render_rule() -> None:
             (120은 같은 기간 데이터로 고른 값이라 실제 효과는 이보다 작을 수 있음.)<br><br>
             <b>과거 성과 계산</b><br>
             월말 종가는 장이 끝나야 알 수 있으므로 매매는 <b>다음 날 종가</b>로 계산합니다(당일 종가 매매는 미래 정보를 쓴 셈이라
-            성과가 부풀려짐 · Zakamulin 2018). 거래비용 지수·ETF 0.1%, 개별 종목 0.3%. 배당 미포함, 현금 이자 0.<br>
+            성과가 부풀려짐 · Zakamulin 2018). 거래비용 지수·ETF 0.1%, 개별 종목 0.3%. 배당 미포함.<br>
             판단하는 날이 하루만 달라도 결과가 크게 바뀝니다. 그래서 '월말' 대신 21거래일 단위로 판단일을 21가지로 바꿔 돌린
             범위를 함께 표시합니다(Hoffstein·Faber·Braun, Rebalance Timing Luck). 대표 수치가 범위 위쪽이면 판단일 운이 섞인 것입니다.
             추세 규칙은 대체로 <b>수익보다 낙폭을 줄이는 도구</b>입니다(Faber 2007 · Zakamulin 2018).<br><br>
+            <b>쉬는 돈 · CD금리 ETF</b><br>
+            주식 비중이 100%가 아닐 때 나머지는 현금으로 두지 않고 CD금리·KOFR형 ETF에 둡니다
+            (예: TIGER CD금리투자KIS 357870, KODEX KOFR금리액티브 423160 · 매일 이자가 쌓이고 가격 변동이 거의 없음).
+            코스피 2005~2026, 한국 3개월 금리(FRED)로 검증: 이 규칙 연 8.0% → 8.8%, 최대 손실 -39% → -37%.
+            규칙이 주식을 덜 들고 있던 날이 전체의 48%라 그 기간 이자만큼 늘어난 것입니다.<br><br>
             <b>위험 경고 · 흔들림 (비중은 바꾸지 않음)</b><br>
             최근 20일 하루 등락폭 ÷ 평소(그날까지의 1년 단위 흔들림 중간값). 코스피 2004~2026에서 평소의 2배 넘게 흔들린 날은
             45%가 3개월 안에 10% 넘게 더 빠졌습니다(아무 날 20%). 다만 하락장 몇 번(2008·2020·2024·2026)의 기록이라 참고용입니다.<br>
