@@ -73,7 +73,8 @@ div[data-testid="stColumn"]:has([class*="st-key-kr_card_"]) {{ position:relative
 div[data-testid="stColumn"]:has([class*="st-key-kr_card_"]):hover .kr-panel:not(.sel) .weight,
 div[data-testid="stColumn"]:has([class*="st-key-kr_card_"]):hover .kr-panel:not(.sel) .meta {{ opacity:.75; }}
 [class*="st-key-kr_card_"] {{ position:absolute!important; inset:0; width:100%!important; height:100%!important; z-index:3; margin:0!important; }}
-[class*="st-key-kr_card_"] button {{ width:100%!important; height:100%!important; opacity:0; cursor:pointer; }}
+[class*="st-key-kr_card_"] > div, [class*="st-key-kr_card_"] > div > div {{ width:100%!important; height:100%!important; }}
+[class*="st-key-kr_card_"] button {{ width:100%!important; height:100%!important; min-height:100%!important; opacity:0; cursor:pointer; }}
 .kr-panel .meta {{ margin-top:.8rem; color:rgba(255,255,255,.5); font-size:.84rem; }}
 .kr-panel .meta b {{ color:{ui.TEXT}; font-weight:600; }}
 .kr-level {{ display:inline-flex; align-items:center; gap:7px; font-variant-numeric:tabular-nums; }}
@@ -550,6 +551,110 @@ def build_price_chart(monthly: pd.DataFrame, daily: pd.DataFrame, status: engine
     return fig
 
 
+def build_stack_chart(monthly: pd.DataFrame, daily: pd.DataFrame, status: engine.IndexStatus, months: int = 6,
+                      digits: int = 2, pmi: pd.Series | None = None) -> go.Figure:
+    """Price and the helper readings on one shared date axis, read top to bottom:
+    daily close with each month's weight as background (and this month's two
+    lines), the swing (x usual), the 60-day disparity, and for indexes the US PMI."""
+    start = status.last_date - pd.DateOffset(months=months)
+    data = daily[daily["Date"] >= start]
+    month_end = (status.last_date + pd.offsets.MonthEnd(0)).normalize()
+    show_pmi = pmi is not None and not pmi.empty and months >= 12
+    rows = 4 if show_pmi else 3
+    heights = [0.5, 0.17, 0.17, 0.16] if show_pmi else [0.56, 0.22, 0.22]
+    fig = make_subplots(rows=rows, cols=1, shared_xaxes=True, row_heights=heights, vertical_spacing=0.035)
+    yfmt = f"%{{y:,.{digits}f}}"
+
+    # 1) price, weight background, month-end dots, this month's lines, today
+    cur = status.last_date.to_period("M")
+    held = pd.DataFrame({"Month": monthly["Month"] + 1, "Signal": monthly["Signal"]})   # weight in force that month
+    held = held[(held["Month"] <= cur) & (held["Month"].dt.to_timestamp(how="end") >= start)]
+    for run in signal_runs(held):            # one band per run of equal months: few shapes even over 10 years
+        fig.add_vrect(x0=max(run["start"], start), x1=min(run["end"], month_end), fillcolor=SIGNAL_COLOR[run["sig"]],
+                      opacity=0.16, line_width=0, layer="below", row="all", col=1, exclude_empty_subplots=False)
+    for row in held.itertuples():
+        a = max(row.Month.to_timestamp(how="start"), start)
+        b = min(row.Month.to_timestamp(how="end").normalize(), month_end)
+        if months <= 6 and (b - a).days >= 14:
+            fig.add_annotation(x=a + (b - a) / 2, y=1, xref="x", yref="y domain", yanchor="top", showarrow=False,
+                               text=weight_text(engine.SIGNAL_WEIGHT[row.Signal]),
+                               font={"size": 10, "color": "rgba(255,255,255,0.62)"})
+    fig.add_trace(go.Scatter(x=data["Date"], y=data["Close"], mode="lines", line={"color": CLOSE_COLOR, "width": 1.5},
+                             hovertemplate="종가 " + yfmt + "<extra></extra>", showlegend=False), row=1, col=1)
+    if months <= 12:
+        ends = monthly[pd.to_datetime(monthly["Date"]) >= start]
+        fig.add_trace(go.Scatter(x=ends["Date"], y=ends["Close"], mode="markers",
+                                 marker={"size": 7, "color": CLOSE_COLOR, "line": {"width": 2, "color": ui.PLOT_BG}},
+                                 hoverinfo="skip", showlegend=False), row=1, col=1)
+    seg0 = cur.to_timestamp(how="start")
+    for level, color, name in ((status.green_above, LINE_FULL, "100%"), (status.red_below, LINE_NONE, "50%")):
+        fig.add_trace(go.Scatter(x=[seg0, month_end], y=[level, level], mode="lines", line={"color": color, "width": 2},
+                                 hovertemplate=f"이달 말 {name} 선 {level:,.{digits}f}<extra></extra>", showlegend=False),
+                      row=1, col=1)
+        fig.add_annotation(x=month_end, y=level, xref="x", yref="y", xanchor="right",
+                           yanchor="bottom" if name == "100%" else "top", yshift=1 if name == "100%" else -1,
+                           showarrow=False, text=f"{name} 선 {level:,.0f}", font={"size": 10, "color": color},
+                           bgcolor="rgba(5,7,11,0.75)", borderpad=1)
+    fig.add_trace(go.Scatter(x=[status.last_date], y=[status.last_close], mode="markers",
+                             marker={"size": 9, "color": PMI_COLOR, "line": {"width": 2, "color": ui.PLOT_BG}},
+                             hoverinfo="skip", showlegend=False), row=1, col=1)
+    lo = min(float(data["Close"].min()), status.red_below, status.green_above)
+    hi = max(float(data["Close"].max()), status.red_below, status.green_above)
+    log = months > 24
+    fig.update_yaxes(type="log" if log else "linear", tickformat=",.0f", nticks=5, side="right", row=1, col=1,
+                     **({} if log else {"range": [lo * 0.97, hi * 1.04]}))
+
+    # 2) swing: last-20-day volatility in multiples of the usual
+    ratio = engine.swing_ratio(daily)
+    swing = pd.DataFrame({"Date": daily["Date"].reset_index(drop=True), "r": ratio})
+    swing = swing[swing["Date"] >= start].dropna()
+    fig.add_trace(go.Scatter(x=swing["Date"], y=swing["r"], mode="lines", line={"color": PMI_COLOR, "width": 1.2},
+                             hovertemplate="흔들림 %{y:.1f}배<extra></extra>", showlegend=False), row=2, col=1)
+    fig.add_trace(go.Scatter(x=swing["Date"], y=swing["r"].where(swing["r"] >= engine.RISK_HIGH), mode="lines",
+                             line={"color": RISK_COLOR, "width": 1.6}, hoverinfo="skip", showlegend=False,
+                             connectgaps=False), row=2, col=1)
+    fig.add_hline(y=1, line={"color": "rgba(255,255,255,0.3)", "width": 1, "dash": "dot"}, row=2, col=1)
+    fig.add_hline(y=engine.RISK_HIGH, line={"color": "rgba(224,101,106,0.6)", "width": 1, "dash": "dash"}, row=2, col=1)
+    top = max(3.0, float(swing["r"].max()) * 1.08) if not swing.empty else 3.0
+    fig.update_yaxes(range=[0, top], tickvals=[1, 2, 4], ticktext=["1배", "2배", "4배"],
+                     side="right", row=2, col=1)
+
+    # 3) 60-day disparity, overheated days as dots
+    disp = engine.add_disparity(daily)
+    disp = disp[disp["Date"] >= start]
+    hot = disp[disp["Disparity"] >= engine.DEV_THRESHOLD]
+    fig.add_trace(go.Scatter(x=disp["Date"], y=disp["Disparity"], mode="lines",
+                             line={"color": "rgba(242,245,248,0.62)", "width": 1.2},
+                             hovertemplate="이격도 %{y:.1f}<extra></extra>", showlegend=False), row=3, col=1)
+    fig.add_trace(go.Scatter(x=hot["Date"], y=hot["Disparity"], mode="markers", marker={"size": 4, "color": MA5_COLOR},
+                             hoverinfo="skip", showlegend=False), row=3, col=1)
+    fig.add_hline(y=100, line={"color": "rgba(255,255,255,0.18)", "width": 1}, row=3, col=1)
+    fig.add_hline(y=engine.DEV_THRESHOLD, line={"color": "rgba(255,255,255,0.5)", "width": 1, "dash": "dash"}, row=3, col=1)
+    fig.update_yaxes(tickvals=[80, 100, engine.DEV_THRESHOLD], side="right", row=3, col=1)
+
+    # 4) US PMI (monthly), indexes only, 1 year and longer
+    if show_pmi:
+        p = pmi[(pmi.index >= start.to_period("M")) & (pmi.index <= cur)]
+        x = p.index.to_timestamp(how="end").normalize()
+        fig.add_trace(go.Scatter(x=x, y=p.to_numpy(), mode="lines+markers" if months <= 60 else "lines",
+                                 marker={"size": 4}, line={"color": "#8FB8F0", "width": 1.4},
+                                 hovertemplate="미국 PMI %{y:.1f}<extra></extra>", showlegend=False), row=4, col=1)
+        fig.add_hline(y=50, line={"color": "rgba(143,184,240,0.5)", "width": 1, "dash": "dash"}, row=4, col=1)
+        fig.update_yaxes(tickvals=[45, 50, 55, 60], side="right", row=4, col=1)
+
+    panel_label(fig, 2, f"흔들림 <b>{float(ratio.iloc[-1]):.1f}배</b> · 2배↑ 빨강" if pd.notna(ratio.iloc[-1]) else "흔들림")
+    disp_now = f"{status.disparity:.0f}" if status.disparity is not None else "—"
+    panel_label(fig, 3, f"이격도 <b>{disp_now}</b> · {engine.DEV_THRESHOLD:.0f} 과열")
+    if show_pmi:
+        panel_label(fig, 4, f"미국 PMI <b>{float(pmi.iloc[-1]):.1f}</b> · 50 기준")
+    _style(fig, 470 if show_pmi else 420)
+    fig.update_layout(margin={"l": 4, "r": 4, "t": 18, "b": 22}, showlegend=False, hovermode="x")
+    short = months <= 12
+    fig.update_xaxes(showgrid=False, tickformat="%-m월" if short else "%y.%m", nticks=6,
+                     range=[start, month_end + pd.Timedelta(days=2)])
+    return fig
+
+
 def signal_key_html() -> str:
     """One-line key for the signal ribbon, as page text so it wraps on phones."""
     swatch = lambda sig: (f"<span style='display:inline-block;width:10px;height:10px;border-radius:2px;"
@@ -620,7 +725,8 @@ def risk_line(risks: dict) -> str:
     known = {k: r for k, r in risks.items() if r}
     if not known:
         return ""
-    parts = " · ".join(f"{engine.INDEXES[k]['label']} <b>{r['ratio']:.1f}배</b>" for k, r in known.items())
+    one_year = lambda r: f" (최근 1년 대비 {r['ratio_1y']:.1f}배)" if r.get("ratio_1y") else ""
+    parts = " · ".join(f"{engine.INDEXES[k]['label']} <b>{r['ratio']:.1f}배</b>{one_year(r)}" for k, r in known.items())
     worst = max(r["ratio"] for r in known.values())
     if worst < 1.3:
         return f"<div class='kr-risk'>흔들림 평소 수준 · {parts}</div>"
@@ -630,7 +736,9 @@ def risk_line(risks: dict) -> str:
         fact = (f"<br>과거 2배 넘게 흔들릴 때 {ref['hot_drop']:.0f}%가 3개월 안에 10% 넘게 더 빠짐 "
                 f"(평소 {ref['base_drop']:.0f}%) · 꼭 떨어진다는 뜻은 아님")
     tone = " hot" if worst >= engine.RISK_HIGH else ""
-    return f"<div class='kr-risk{tone}'>⚠ 흔들림 평소 대비 {parts}{fact}</div>"
+    calm_year = all((r.get("ratio_1y") or 9) < 1.3 for r in known.values()) and worst >= 1.3
+    why = "<br>지난 1년 내내 이만큼 흔들렸다는 뜻 · 갑자기 커진 것은 아님" if calm_year else ""
+    return f"<div class='kr-risk{tone}'>⚠ 흔들림 장기 평소 대비 {parts}{fact}{why}</div>"
 
 
 def stock_risk_line(risk: dict | None) -> str:
@@ -642,7 +750,8 @@ def stock_risk_line(risk: dict | None) -> str:
     if risk["ratio"] >= engine.RISK_HIGH and risk.get("hot_drop") is not None and risk["hot_days"] >= 20:
         fact = (f" · 과거 이럴 때 {risk['hot_drop']:.0f}%가 3개월 안에 10%↓ (평소 {risk['base_drop']:.0f}%)")
     tone = " hot" if risk["ratio"] >= engine.RISK_HIGH else ""
-    return f"<div class='kr-risk{tone}'>⚠ 흔들림 평소의 <b>{risk['ratio']:.1f}배</b>{fact}</div>"
+    year = f" · 최근 1년 대비 {risk['ratio_1y']:.1f}배" if risk.get("ratio_1y") else ""
+    return f"<div class='kr-risk{tone}'>⚠ 흔들림 장기 평소의 <b>{risk['ratio']:.1f}배</b>{year}{fact}</div>"
 
 
 def theme_summary(data: pd.DataFrame, sectors: dict | None = None, top: int = 8) -> pd.DataFrame:
@@ -872,8 +981,9 @@ def render_risk(daily: pd.DataFrame, status: engine.IndexStatus, is_stock: bool)
     ratio, what = risk["ratio"], ("주가" if is_stock else "지수")
     level = "평소 수준" if ratio < 1.3 else ("평소보다 큼" if ratio < engine.RISK_HIGH else "매우 큼")
     tone = "warn" if ratio >= engine.RISK_HIGH else ""
-    head = (f"<b>흔들림 {level}</b> · 평소의 <b>{ratio:.1f}배</b> "
-            f"(최근 20일 하루 평균 ±{risk['day_now']:.1f}% · 평소 ±{risk['day_usual']:.1f}%)")
+    year = f" · 최근 1년 대비 {risk['ratio_1y']:.1f}배" if risk.get("ratio_1y") else ""
+    head = (f"<b>흔들림 {level}</b> · 장기 평소의 <b>{ratio:.1f}배</b>{year} "
+            f"(최근 20일 하루 평균 ±{risk['day_now']:.1f}% · 장기 평소 ±{risk['day_usual']:.1f}%)")
     fact = ""
     if risk["hot_days"] >= 20 and risk["hot_drop"] is not None:
         fact = (f"과거 이 {what}가 평소의 2배 넘게 흔들린 날({risk['hot_days']:,}일) 중 "
@@ -1300,8 +1410,11 @@ def resolve_search(query: str, today: date, day_key: str) -> Target | None:
 
 
 def pick_index(key: str) -> None:
-    """Card tap: show that index and leave search mode."""
+    """Card tap: open that index's month-end chart right under the cards (tap the
+    open card again to close it) and leave search mode."""
+    same = st.session_state.get("kr_index") == key and st.session_state.get("kr_index_open")
     st.session_state["kr_index"] = key
+    st.session_state["kr_index_open"] = not same
     st.session_state["kr_query"] = ""
 
 
@@ -1328,16 +1441,20 @@ def render_charts(status: engine.IndexStatus, daily: pd.DataFrame, monthly: pd.D
     label = st.radio("기간", list(RANGE_YEARS), index=1, horizontal=True, key=key,
                      label_visibility="collapsed")
     years = RANGE_YEARS[label]
-    if years <= DAILY_CHART_MAX_YEARS:
-        st.plotly_chart(build_price_chart(monthly, daily, status, months=int(round(years * 12)), digits=digits),
-                        use_container_width=True, config=PLOT_CONFIG, key=f"{key}_chart_{status.key}")
-        band = "그달 주식 비중" if status.key in engine.INDEXES else "그달 종목 자체 신호 (지수 필터 전)"
-        md("<div class='tj-caption' style='margin-top:-.2rem'>선 = 매일 종가 · 점 = 월말 종가(판정하는 날) · "
-           f"배경 = {band} · 오른쪽 두 선 = 이달 말 종가가 넘어야 하는 값 · 노란 점 = 오늘</div>")
-    else:
-        st.plotly_chart(build_combined_chart(monthly, daily, status, years=int(years), digits=digits),
-                        use_container_width=True, config=PLOT_CONFIG, key=f"{key}_mchart_{status.key}")
-        md(signal_key_html())
+    months = int(round(years * 12))
+    pmi = None
+    if status.key in engine.INDEXES:
+        try:
+            pmi, _ = load_macro("pmi", today.isoformat())
+        except Exception:
+            pmi = None
+    st.plotly_chart(build_stack_chart(monthly, daily, status, months=months, digits=digits, pmi=pmi),
+                    use_container_width=True, config=PLOT_CONFIG, key=f"{key}_chart_{status.key}")
+    band = "그달 주식 비중" if status.key in engine.INDEXES else "그달 종목 자체 신호 (지수 필터 전)"
+    dots = "점 = 월말 종가(판정하는 날) · " if months <= 12 else ""
+    pmi_note = " · 미국 PMI는 1Y 이상에서 표시" if status.key in engine.INDEXES and months < 12 else ""
+    md("<div class='tj-caption' style='margin-top:-.2rem'>모든 칸이 같은 날짜 축 · 위: 매일 종가 · "
+       f"{dots}배경 = {band} · 오른쪽 두 선 = 이달 말 종가가 넘어야 하는 값 · 노란 점 = 오늘{pmi_note}</div>")
     export = monthly.copy()
     export["Month"] = export["Month"].astype(str)
     export["Date"] = pd.to_datetime(export["Date"]).dt.strftime("%Y-%m-%d")
@@ -1425,11 +1542,21 @@ def render_upper(statuses: dict, dailies: dict, monthly_by_key: dict, keys: list
     searching = bool(str(st.session_state.get("kr_query") or "").strip())
     updated = max(s.last_date for s in statuses.values())
     md(step_head(1, "시장 날씨", live_label() or f"{ui.kdate(updated)} 종가"))
+    opened = bool(st.session_state.get("kr_index_open")) and not searching
     for col, key in zip(st.columns(len(keys), gap="small"), keys):
         with col:
-            md(weather_card(statuses[key], selected=(key == st.session_state["kr_index"] and not searching)))
+            md(weather_card(statuses[key], selected=(opened and key == st.session_state["kr_index"])))
             st.button(f"{engine.INDEXES[key]['label']} 보기", key=f"kr_card_{key}", on_click=pick_index, args=(key,))
     md(risk_line({k: load_risk(k, live_key(day_key)) for k in keys}))
+    if opened:
+        key = st.session_state["kr_index"]
+        status = statuses[key]
+        md(f"<div class='kr-pick' id='kr-index-pick'><div class='kr-pick-head'>{escape(status.label)} · 월말 종가 전략 "
+           f"· 카드를 다시 누르면 닫힘</div></div>")
+        render_detail(status, today, "")
+        render_charts(status, dailies[key], monthly_by_key[key], price_digits(key), today)
+    else:
+        md("<div class='tj-caption' style='margin:.45rem 0 0'>카드를 누르면 바로 아래에 월말 종가 전략 차트</div>")
 
     query = st.text_input(
         "종목 · ETF 검색", key="kr_query", label_visibility="collapsed",
@@ -1567,14 +1694,11 @@ def render_flow(day_key: str, statuses: dict | None = None, today: date | None =
 
 
 def render_more(statuses: dict, dailies: dict, monthly_by_key: dict, today: date, day_key: str) -> None:
-    """Everything else, folded: the selected index's chart, swing, backdrop, rule."""
+    """Everything else, folded: the selected index's swing, backdrop, rule."""
     key = st.session_state["kr_index"]
-    status, daily, monthly = statuses[key], dailies[key], monthly_by_key[key]
+    status, daily = statuses[key], dailies[key]
     risk = load_risk(key, live_key(day_key))
     md(step_head(None, "더 보기", f"{status.label} · 위 카드로 바꾸기"))
-    with st.expander(f"가격과 비중 차트 · {status.label}"):
-        render_detail(status, today, "")
-        render_charts(status, daily, monthly, price_digits(key), today)
     with st.expander(f"흔들림 · {status.label}" + (f" 평소의 {risk['ratio']:.1f}배" if risk else "")):
         try:
             render_risk(daily, status, False)

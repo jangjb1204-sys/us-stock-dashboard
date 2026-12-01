@@ -962,9 +962,13 @@ def swing_risk(daily: pd.DataFrame) -> dict | None:
     worst = close[::-1].rolling(n, min_periods=n).min()[::-1].shift(-1) / close - 1
     done = pd.DataFrame({"r": ratio, "fwd": fwd, "worst": worst}).dropna()
     hot = done[done["r"] >= RISK_HIGH]
-    day_now = float(close.pct_change().iloc[-VOL_DAYS:].abs().mean() * 100)
+    rets = close.pct_change()
+    day_now = float(rets.iloc[-VOL_DAYS:].abs().mean() * 100)
+    last_year = rets.iloc[-VOL_NORMAL_DAYS:].std()
     return {
         "ratio": float(ratio.iloc[-1]),
+        # the same 20 days against the last year only: low when the whole year has been this wild
+        "ratio_1y": float(rets.iloc[-VOL_DAYS:].std() / last_year) if last_year else None,
         "day_now": day_now,                                    # average daily move, last 20 days (%)
         "day_usual": day_now / float(ratio.iloc[-1]),          # the same scaled to the usual swing
         "hot_days": int(len(hot)),
