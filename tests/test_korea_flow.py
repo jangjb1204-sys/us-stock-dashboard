@@ -131,3 +131,9 @@ def test_swing_risk_last_year_ratio():
     daily = series(100 * np.cumprod(1 + rets), start="2015-01-05")
     risk = eng.swing_risk(daily)
     assert risk["ratio"] > 2.5 and 0.6 < risk["ratio_1y"] < 1.5
+
+
+def test_idle_money_goes_to_cd_rate():
+    assert kd.idle_text(0.0) == "주식 · 나머지 CD금리"
+    assert kd.idle_text(0.5) == "주식 · 50% CD금리"
+    assert kd.idle_text(1.0) == "주식"
