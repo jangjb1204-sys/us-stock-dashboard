@@ -114,3 +114,20 @@ def test_stack_chart_shares_one_date_axis():
     assert {year.layout.xaxis.matches, year.layout.xaxis2.matches, year.layout.xaxis3.matches} == {"x4"}   # one shared date axis
     first = pd.to_datetime(pd.Series(year.data[0].x)).min()
     assert first >= st_.last_date - pd.DateOffset(months=12)
+
+
+def test_risk_line_shows_last_year_comparison():
+    hot = {"ratio": 3.7, "ratio_1y": 1.1, "hot_drop": 45.0, "base_drop": 20.0}
+    line = kd.risk_line({"KOSPI": hot})
+    assert "최근 1년 대비 1.1배" in line and "갑자기 커진 것은 아님" in line
+    sudden = {"ratio": 3.7, "ratio_1y": 2.5, "hot_drop": 45.0, "base_drop": 20.0}
+    assert "갑자기" not in kd.risk_line({"KOSPI": sudden})
+    assert "최근 1년 대비 1.1배" in kd.stock_risk_line({**hot, "hot_days": 100})
+
+
+def test_swing_risk_last_year_ratio():
+    rng = np.random.default_rng(9)
+    rets = np.concatenate([rng.normal(0, 0.01, 2000), rng.normal(0, 0.04, 300)])   # a wild last year
+    daily = series(100 * np.cumprod(1 + rets), start="2015-01-05")
+    risk = eng.swing_risk(daily)
+    assert risk["ratio"] > 2.5 and 0.6 < risk["ratio_1y"] < 1.5

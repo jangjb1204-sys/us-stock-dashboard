@@ -725,7 +725,8 @@ def risk_line(risks: dict) -> str:
     known = {k: r for k, r in risks.items() if r}
     if not known:
         return ""
-    parts = " · ".join(f"{engine.INDEXES[k]['label']} <b>{r['ratio']:.1f}배</b>" for k, r in known.items())
+    one_year = lambda r: f" (최근 1년 대비 {r['ratio_1y']:.1f}배)" if r.get("ratio_1y") else ""
+    parts = " · ".join(f"{engine.INDEXES[k]['label']} <b>{r['ratio']:.1f}배</b>{one_year(r)}" for k, r in known.items())
     worst = max(r["ratio"] for r in known.values())
     if worst < 1.3:
         return f"<div class='kr-risk'>흔들림 평소 수준 · {parts}</div>"
@@ -735,7 +736,9 @@ def risk_line(risks: dict) -> str:
         fact = (f"<br>과거 2배 넘게 흔들릴 때 {ref['hot_drop']:.0f}%가 3개월 안에 10% 넘게 더 빠짐 "
                 f"(평소 {ref['base_drop']:.0f}%) · 꼭 떨어진다는 뜻은 아님")
     tone = " hot" if worst >= engine.RISK_HIGH else ""
-    return f"<div class='kr-risk{tone}'>⚠ 흔들림 평소 대비 {parts}{fact}</div>"
+    calm_year = all((r.get("ratio_1y") or 9) < 1.3 for r in known.values()) and worst >= 1.3
+    why = "<br>지난 1년 내내 이만큼 흔들렸다는 뜻 · 갑자기 커진 것은 아님" if calm_year else ""
+    return f"<div class='kr-risk{tone}'>⚠ 흔들림 장기 평소 대비 {parts}{fact}{why}</div>"
 
 
 def stock_risk_line(risk: dict | None) -> str:
@@ -747,7 +750,8 @@ def stock_risk_line(risk: dict | None) -> str:
     if risk["ratio"] >= engine.RISK_HIGH and risk.get("hot_drop") is not None and risk["hot_days"] >= 20:
         fact = (f" · 과거 이럴 때 {risk['hot_drop']:.0f}%가 3개월 안에 10%↓ (평소 {risk['base_drop']:.0f}%)")
     tone = " hot" if risk["ratio"] >= engine.RISK_HIGH else ""
-    return f"<div class='kr-risk{tone}'>⚠ 흔들림 평소의 <b>{risk['ratio']:.1f}배</b>{fact}</div>"
+    year = f" · 최근 1년 대비 {risk['ratio_1y']:.1f}배" if risk.get("ratio_1y") else ""
+    return f"<div class='kr-risk{tone}'>⚠ 흔들림 장기 평소의 <b>{risk['ratio']:.1f}배</b>{year}{fact}</div>"
 
 
 def theme_summary(data: pd.DataFrame, sectors: dict | None = None, top: int = 8) -> pd.DataFrame:
@@ -977,8 +981,9 @@ def render_risk(daily: pd.DataFrame, status: engine.IndexStatus, is_stock: bool)
     ratio, what = risk["ratio"], ("주가" if is_stock else "지수")
     level = "평소 수준" if ratio < 1.3 else ("평소보다 큼" if ratio < engine.RISK_HIGH else "매우 큼")
     tone = "warn" if ratio >= engine.RISK_HIGH else ""
-    head = (f"<b>흔들림 {level}</b> · 평소의 <b>{ratio:.1f}배</b> "
-            f"(최근 20일 하루 평균 ±{risk['day_now']:.1f}% · 평소 ±{risk['day_usual']:.1f}%)")
+    year = f" · 최근 1년 대비 {risk['ratio_1y']:.1f}배" if risk.get("ratio_1y") else ""
+    head = (f"<b>흔들림 {level}</b> · 장기 평소의 <b>{ratio:.1f}배</b>{year} "
+            f"(최근 20일 하루 평균 ±{risk['day_now']:.1f}% · 장기 평소 ±{risk['day_usual']:.1f}%)")
     fact = ""
     if risk["hot_days"] >= 20 and risk["hot_drop"] is not None:
         fact = (f"과거 이 {what}가 평소의 2배 넘게 흔들린 날({risk['hot_days']:,}일) 중 "
