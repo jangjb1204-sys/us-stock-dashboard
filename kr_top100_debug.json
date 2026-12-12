@@ -1,5 +1,5 @@
 {
- "started": "2026-12-12T00:48:02.184904+00:00",
+ "started": "2026-12-12T01:35:08.176786+00:00",
  "pages": {
   "KOSPI": {
    "keys": [
@@ -86,9 +86,9 @@
      "stockMiniImageChart": "https://financial-vn.pstatic.net/chart/mobile/mini/krx/005930_interest.png",
      "itemLogoUrl": "https://ssl.pstatic.net/imgstock/fn/real/logo/stock/Stock005930.svg",
      "itemLogoPngUrl": "https://ssl.pstatic.net/imgstock/fn/real/logo/png/stock/Stock005930.png",
+     "accumulatedTradingVolumeRaw": "15503991",
      "accumulatedTradingValueRaw": "2746785000000",
      "marketValueRaw": "1049407010136000",
-     "accumulatedTradingVolumeRaw": "15503991",
      "compareToPreviousClosePriceRaw": "-7400",
      "closePriceRaw": "179500"
     },
@@ -164,9 +164,9 @@
      "stockMiniImageChart": "https://financial-vn.pstatic.net/chart/mobile/mini/krx/000660_interest.png",
      "itemLogoUrl": "https://ssl.pstatic.net/imgstock/fn/real/logo/stock/Stock000660.svg",
      "itemLogoPngUrl": "https://ssl.pstatic.net/imgstock/fn/real/logo/png/stock/Stock000660.png",
+     "accumulatedTradingVolumeRaw": "2985319",
      "accumulatedTradingValueRaw": "3515539000000",
      "marketValueRaw": "843918117042000",
-     "accumulatedTradingVolumeRaw": "2985319",
      "compareToPreviousClosePriceRaw": "-74000",
      "closePriceRaw": "1194000"
     }
@@ -257,11 +257,11 @@
      "stockMiniImageChart": "https://financial-vn.pstatic.net/chart/mobile/mini/krx/196170_interest.png",
      "itemLogoUrl": "https://ssl.pstatic.net/imgstock/fn/real/logo/stock/Stock196170.svg",
      "itemLogoPngUrl": "https://ssl.pstatic.net/imgstock/fn/real/logo/png/stock/Stock196170.png",
-     "accumulatedTradingVolumeRaw": "300352",
+     "compareToPreviousClosePriceRaw": "-9800",
      "accumulatedTradingValueRaw": "51070000000",
      "marketValueRaw": "11864815134900",
      "closePriceRaw": "170300",
-     "compareToPreviousClosePriceRaw": "-9800"
+     "accumulatedTradingVolumeRaw": "300352"
     },
     {
      "stockType": "domestic",
@@ -335,11 +335,11 @@
      "stockMiniImageChart": "https://financial-vn.pstatic.net/chart/mobile/mini/krx/277810_interest.png",
      "itemLogoUrl": "https://ssl.pstatic.net/imgstock/fn/real/logo/stock/Stock277810.svg",
      "itemLogoPngUrl": "https://ssl.pstatic.net/imgstock/fn/real/logo/png/stock/Stock277810.png",
-     "accumulatedTradingVolumeRaw": "216794",
+     "compareToPreviousClosePriceRaw": "10000",
      "accumulatedTradingValueRaw": "119097000000",
      "marketValueRaw": "10863920480000",
      "closePriceRaw": "560000",
-     "compareToPreviousClosePriceRaw": "10000"
+     "accumulatedTradingVolumeRaw": "216794"
     }
    ]
   }
