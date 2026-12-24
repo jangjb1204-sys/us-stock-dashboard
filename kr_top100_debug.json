@@ -1,5 +1,5 @@
 {
- "started": "2026-12-23T15:10:30.882373+00:00",
+ "started": "2026-12-24T15:06:01.800122+00:00",
  "pages": {
   "KOSPI": {
    "keys": [
@@ -21,20 +21,20 @@
      "reutersCode": "005930",
      "stockName": "삼성전자",
      "sosok": "0",
-     "closePrice": "182,300",
-     "compareToPreviousClosePrice": "3,400",
+     "closePrice": "183,900",
+     "compareToPreviousClosePrice": "3,100",
      "compareToPreviousPrice": {
       "code": "2",
       "text": "상승",
       "name": "RISING"
      },
-     "fluctuationsRatio": "1.90",
-     "accumulatedTradingVolume": "15,976,180",
-     "accumulatedTradingValue": "2,903,439",
-     "accumulatedTradingValueKrwHangeul": "2조 9,034억원",
-     "localTradedAt": "2026-12-23T20:20:23+09:00",
-     "marketValue": "10,657,766",
-     "marketValueHangeul": "1,065조 7,766억원",
+     "fluctuationsRatio": "1.71",
+     "accumulatedTradingVolume": "11,735,250",
+     "accumulatedTradingValue": "2,153,681",
+     "accumulatedTradingValueKrwHangeul": "2조 1,537억원",
+     "localTradedAt": "2026-12-24T20:20:23+09:00",
+     "marketValue": "10,751,306",
+     "marketValueHangeul": "1,075조 1,306억원",
      "nav": "N/A",
      "threeMonthEarningRate": "N/A",
      "marketStatus": "CLOSE",
@@ -45,7 +45,7 @@
      },
      "tradableStatus": "tradable",
      "tradableStatusCode": "ok",
-     "tradableStatusUpdatedAt": "2026-12-23T08:01:47.892+09:00",
+     "tradableStatusUpdatedAt": "2026-12-24T08:01:49.852+09:00",
      "stockExchangeType": {
       "code": "KS",
       "zoneId": "Asia/Seoul",
@@ -66,31 +66,31 @@
      "overMarketPriceInfo": {
       "tradingSessionType": "AFTER_MARKET",
       "overMarketStatus": "CLOSE",
-      "overPrice": "182,400",
+      "overPrice": "183,800",
       "compareToPreviousPrice": {
        "code": "2",
        "text": "상승",
        "name": "RISING"
       },
-      "compareToPreviousClosePrice": "3,500",
-      "fluctuationsRatio": "1.96",
-      "localTradedAt": "2026-12-23T20:00:00+09:00",
+      "compareToPreviousClosePrice": "3,000",
+      "fluctuationsRatio": "1.66",
+      "localTradedAt": "2026-12-24T20:00:00+09:00",
       "tradeStopType": {
        "code": "1",
        "text": "운영.Trading",
        "name": "TRADING"
       },
-      "overPriceRaw": "182400",
-      "compareToPreviousClosePriceRaw": "3500"
+      "overPriceRaw": "183800",
+      "compareToPreviousClosePriceRaw": "3000"
      },
      "stockMiniImageChart": "https://financial-vn.pstatic.net/chart/mobile/mini/krx/005930_interest.png",
      "itemLogoUrl": "https://ssl.pstatic.net/imgstock/fn/real/logo/stock/Stock005930.svg",
      "itemLogoPngUrl": "https://ssl.pstatic.net/imgstock/fn/real/logo/png/stock/Stock005930.png",
-     "compareToPreviousClosePriceRaw": "3400",
-     "accumulatedTradingValueRaw": "2903439000000",
-     "accumulatedTradingVolumeRaw": "15976180",
-     "marketValueRaw": "1065776590238400",
-     "closePriceRaw": "182300"
+     "compareToPreviousClosePriceRaw": "3100",
+     "accumulatedTradingVolumeRaw": "11735250",
+     "accumulatedTradingValueRaw": "2153681000000",
+     "closePriceRaw": "183900",
+     "marketValueRaw": "1075130636011200"
     },
     {
      "stockType": "domestic",
@@ -99,20 +99,20 @@
      "reutersCode": "000660",
      "stockName": "SK하이닉스",
      "sosok": "0",
-     "closePrice": "1,187,000",
-     "compareToPreviousClosePrice": "5,000",
+     "closePrice": "1,175,000",
+     "compareToPreviousClosePrice": "-2,000",
      "compareToPreviousPrice": {
-      "code": "2",
-      "text": "상승",
-      "name": "RISING"
+      "code": "5",
+      "text": "하락",
+      "name": "FALLING"
      },
-     "fluctuationsRatio": "0.42",
-     "accumulatedTradingVolume": "1,680,083",
-     "accumulatedTradingValue": "1,995,200",
-     "accumulatedTradingValueKrwHangeul": "1조 9,952억원",
-     "localTradedAt": "2026-12-23T20:20:24+09:00",
-     "marketValue": "8,389,705",
-     "marketValueHangeul": "838조 9,705억원",
+     "fluctuationsRatio": "-0.17",
+     "accumulatedTradingVolume": "1,819,439",
+     "accumulatedTradingValue": "2,152,324",
+     "accumulatedTradingValueKrwHangeul": "2조 1,523억원",
+     "localTradedAt": "2026-12-24T20:20:24+09:00",
+     "marketValue": "8,304,889",
+     "marketValueHangeul": "830조 4,889억원",
      "nav": "N/A",
      "threeMonthEarningRate": "N/A",
      "marketStatus": "CLOSE",
@@ -123,7 +123,7 @@
      },
      "tradableStatus": "tradable",
      "tradableStatusCode": "ok",
-     "tradableStatusUpdatedAt": "2026-12-23T08:01:39.113+09:00",
+     "tradableStatusUpdatedAt": "2026-12-24T08:01:40.961+09:00",
      "stockExchangeType": {
       "code": "KS",
       "zoneId": "Asia/Seoul",
@@ -144,31 +144,31 @@
      "overMarketPriceInfo": {
       "tradingSessionType": "AFTER_MARKET",
       "overMarketStatus": "CLOSE",
-      "overPrice": "1,187,000",
+      "overPrice": "1,174,000",
       "compareToPreviousPrice": {
-       "code": "2",
-       "text": "상승",
-       "name": "RISING"
+       "code": "5",
+       "text": "하락",
+       "name": "FALLING"
       },
-      "compareToPreviousClosePrice": "5,000",
-      "fluctuationsRatio": "0.42",
-      "localTradedAt": "2026-12-23T20:00:00+09:00",
+      "compareToPreviousClosePrice": "-3,000",
+      "fluctuationsRatio": "-0.25",
+      "localTradedAt": "2026-12-24T20:00:00+09:00",
       "tradeStopType": {
        "code": "1",
        "text": "운영.Trading",
        "name": "TRADING"
       },
-      "overPriceRaw": "1187000",
-      "compareToPreviousClosePriceRaw": "5000"
+      "overPriceRaw": "1174000",
+      "compareToPreviousClosePriceRaw": "-3000"
      },
      "stockMiniImageChart": "https://financial-vn.pstatic.net/chart/mobile/mini/krx/000660_interest.png",
      "itemLogoUrl": "https://ssl.pstatic.net/imgstock/fn/real/logo/stock/Stock000660.svg",
      "itemLogoPngUrl": "https://ssl.pstatic.net/imgstock/fn/real/logo/png/stock/Stock000660.png",
-     "compareToPreviousClosePriceRaw": "5000",
-     "accumulatedTradingValueRaw": "1995200000000",
-     "accumulatedTradingVolumeRaw": "1680083",
-     "marketValueRaw": "838970523391000",
-     "closePriceRaw": "1187000"
+     "compareToPreviousClosePriceRaw": "-2000",
+     "accumulatedTradingVolumeRaw": "1819439",
+     "accumulatedTradingValueRaw": "2152324000000",
+     "closePriceRaw": "1175000",
+     "marketValueRaw": "830488934275000"
     }
    ]
   },
@@ -183,7 +183,7 @@
     "stocks",
     "totalCount"
    ],
-   "total": 1840,
+   "total": 1841,
    "sample": [
     {
      "stockType": "domestic",
@@ -192,20 +192,20 @@
      "reutersCode": "196170",
      "stockName": "알테오젠",
      "sosok": "1",
-     "closePrice": "181,400",
-     "compareToPreviousClosePrice": "900",
+     "closePrice": "176,600",
+     "compareToPreviousClosePrice": "-3,700",
      "compareToPreviousPrice": {
-      "code": "2",
-      "text": "상승",
-      "name": "RISING"
+      "code": "5",
+      "text": "하락",
+      "name": "FALLING"
      },
-     "fluctuationsRatio": "0.50",
-     "accumulatedTradingVolume": "247,845",
-     "accumulatedTradingValue": "44,921",
-     "accumulatedTradingValueKrwHangeul": "449억원",
-     "localTradedAt": "2026-12-23T20:20:20+09:00",
-     "marketValue": "126,382",
-     "marketValueHangeul": "12조 6,382억원",
+     "fluctuationsRatio": "-2.05",
+     "accumulatedTradingVolume": "263,635",
+     "accumulatedTradingValue": "47,029",
+     "accumulatedTradingValueKrwHangeul": "470억원",
+     "localTradedAt": "2026-12-24T20:20:19+09:00",
+     "marketValue": "123,037",
+     "marketValueHangeul": "12조 3,037억원",
      "nav": "N/A",
      "threeMonthEarningRate": "N/A",
      "marketStatus": "CLOSE",
@@ -216,7 +216,7 @@
      },
      "tradableStatus": "tradable",
      "tradableStatusCode": "ok",
-     "tradableStatusUpdatedAt": "2026-12-23T08:02:38.343+09:00",
+     "tradableStatusUpdatedAt": "2026-12-24T08:02:41.31+09:00",
      "stockExchangeType": {
       "code": "KQ",
       "zoneId": "Asia/Seoul",
@@ -227,63 +227,63 @@
       "closePriceSendTime": "1630",
       "nameKor": "코스닥",
       "nameEng": "KOSDAQ",
+      "name": "KOSDAQ",
       "stockType": "domestic",
       "nationCode": "KOR",
-      "nationName": "대한민국",
-      "name": "KOSDAQ"
+      "nationName": "대한민국"
      },
      "endUrl": "https://m.stock.naver.com/domestic/stock/196170",
      "newPcUrl": "https://stock.naver.com/domestic/stock/196170",
      "overMarketPriceInfo": {
       "tradingSessionType": "AFTER_MARKET",
       "overMarketStatus": "CLOSE",
-      "overPrice": "181,400",
+      "overPrice": "176,500",
       "compareToPreviousPrice": {
-       "code": "2",
-       "text": "상승",
-       "name": "RISING"
+       "code": "5",
+       "text": "하락",
+       "name": "FALLING"
       },
-      "compareToPreviousClosePrice": "900",
-      "fluctuationsRatio": "0.50",
-      "localTradedAt": "2026-12-23T20:00:00+09:00",
+      "compareToPreviousClosePrice": "-3,800",
+      "fluctuationsRatio": "-2.11",
+      "localTradedAt": "2026-12-24T20:00:00+09:00",
       "tradeStopType": {
        "code": "1",
        "text": "운영.Trading",
        "name": "TRADING"
       },
-      "overPriceRaw": "181400",
-      "compareToPreviousClosePriceRaw": "900"
+      "overPriceRaw": "176500",
+      "compareToPreviousClosePriceRaw": "-3800"
      },
      "stockMiniImageChart": "https://financial-vn.pstatic.net/chart/mobile/mini/krx/196170_interest.png",
      "itemLogoUrl": "https://ssl.pstatic.net/imgstock/fn/real/logo/stock/Stock196170.svg",
      "itemLogoPngUrl": "https://ssl.pstatic.net/imgstock/fn/real/logo/png/stock/Stock196170.png",
-     "accumulatedTradingValueRaw": "44921000000",
-     "accumulatedTradingVolumeRaw": "247845",
-     "marketValueRaw": "12638153056200",
-     "closePriceRaw": "181400",
-     "compareToPreviousClosePriceRaw": "900"
+     "compareToPreviousClosePriceRaw": "-3700",
+     "accumulatedTradingValueRaw": "47029000000",
+     "accumulatedTradingVolumeRaw": "263635",
+     "marketValueRaw": "12303736657800",
+     "closePriceRaw": "176600"
     },
     {
      "stockType": "domestic",
      "stockEndType": "stock",
-     "itemCode": "247540",
-     "reutersCode": "247540",
-     "stockName": "에코프로비엠",
+     "itemCode": "277810",
+     "reutersCode": "277810",
+     "stockName": "레인보우로보틱스",
      "sosok": "1",
-     "closePrice": "96,300",
-     "compareToPreviousClosePrice": "0",
+     "closePrice": "537,000",
+     "compareToPreviousClosePrice": "12,000",
      "compareToPreviousPrice": {
-      "code": "3",
-      "text": "보합",
-      "name": "UNCHANGED"
+      "code": "2",
+      "text": "상승",
+      "name": "RISING"
      },
-     "fluctuationsRatio": "0.00",
-     "accumulatedTradingVolume": "198,156",
-     "accumulatedTradingValue": "19,037",
-     "accumulatedTradingValueKrwHangeul": "190억원",
-     "localTradedAt": "2026-12-23T20:20:22+09:00",
-     "marketValue": "103,745",
-     "marketValueHangeul": "10조 3,745억원",
+     "fluctuationsRatio": "2.29",
+     "accumulatedTradingVolume": "93,046",
+     "accumulatedTradingValue": "49,665",
+     "accumulatedTradingValueKrwHangeul": "497억원",
+     "localTradedAt": "2026-12-24T20:20:23+09:00",
+     "marketValue": "104,177",
+     "marketValueHangeul": "10조 4,177억원",
      "nav": "N/A",
      "threeMonthEarningRate": "N/A",
      "marketStatus": "CLOSE",
@@ -294,7 +294,7 @@
      },
      "tradableStatus": "tradable",
      "tradableStatusCode": "ok",
-     "tradableStatusUpdatedAt": "2026-12-23T08:02:45.478+09:00",
+     "tradableStatusUpdatedAt": "2026-12-24T08:02:53.494+09:00",
      "stockExchangeType": {
       "code": "KQ",
       "zoneId": "Asia/Seoul",
@@ -305,67 +305,67 @@
       "closePriceSendTime": "1630",
       "nameKor": "코스닥",
       "nameEng": "KOSDAQ",
+      "name": "KOSDAQ",
       "stockType": "domestic",
       "nationCode": "KOR",
-      "nationName": "대한민국",
-      "name": "KOSDAQ"
+      "nationName": "대한민국"
      },
-     "endUrl": "https://m.stock.naver.com/domestic/stock/247540",
-     "newPcUrl": "https://stock.naver.com/domestic/stock/247540",
+     "endUrl": "https://m.stock.naver.com/domestic/stock/277810",
+     "newPcUrl": "https://stock.naver.com/domestic/stock/277810",
      "overMarketPriceInfo": {
       "tradingSessionType": "AFTER_MARKET",
       "overMarketStatus": "CLOSE",
-      "overPrice": "96,400",
+      "overPrice": "536,000",
       "compareToPreviousPrice": {
        "code": "2",
        "text": "상승",
        "name": "RISING"
       },
-      "compareToPreviousClosePrice": "100",
-      "fluctuationsRatio": "0.10",
-      "localTradedAt": "2026-12-23T20:00:00+09:00",
+      "compareToPreviousClosePrice": "11,000",
+      "fluctuationsRatio": "2.10",
+      "localTradedAt": "2026-12-24T20:00:00+09:00",
       "tradeStopType": {
        "code": "1",
        "text": "운영.Trading",
        "name": "TRADING"
       },
-      "overPriceRaw": "96400",
-      "compareToPreviousClosePriceRaw": "100"
+      "overPriceRaw": "536000",
+      "compareToPreviousClosePriceRaw": "11000"
      },
-     "stockMiniImageChart": "https://financial-vn.pstatic.net/chart/mobile/mini/krx/247540_interest.png",
-     "itemLogoUrl": "https://ssl.pstatic.net/imgstock/fn/real/logo/stock/Stock247540.svg",
-     "itemLogoPngUrl": "https://ssl.pstatic.net/imgstock/fn/real/logo/png/stock/Stock247540.png",
-     "accumulatedTradingValueRaw": "19037000000",
-     "accumulatedTradingVolumeRaw": "198156",
-     "marketValueRaw": "10374536131200",
-     "closePriceRaw": "96300",
-     "compareToPreviousClosePriceRaw": "0"
+     "stockMiniImageChart": "https://financial-vn.pstatic.net/chart/mobile/mini/krx/277810_interest.png",
+     "itemLogoUrl": "https://ssl.pstatic.net/imgstock/fn/real/logo/stock/Stock277810.svg",
+     "itemLogoPngUrl": "https://ssl.pstatic.net/imgstock/fn/real/logo/png/stock/Stock277810.png",
+     "compareToPreviousClosePriceRaw": "12000",
+     "accumulatedTradingValueRaw": "49665000000",
+     "accumulatedTradingVolumeRaw": "93046",
+     "marketValueRaw": "10417723746000",
+     "closePriceRaw": "537000"
     }
    ]
   }
  },
  "errors": [],
- "listed": 3948,
+ "listed": 3945,
  "end_types": {
-  "stock": 2640,
-  "etf": 1132,
-  "etn": 176
+  "stock": 2641,
+  "etf": 1123,
+  "etn": 181
  },
  "themes_found": 252,
- "theme_codes": 2271,
+ "theme_codes": 2270,
  "rows": 100,
  "etf_kinds_all": {
-  "own": 716,
-  "cash": 215,
-  "index": 113,
+  "own": 709,
+  "cash": 217,
+  "index": 110,
   "leverage": 57,
-  "inverse": 31
+  "inverse": 30
  },
  "etf_rows": 30,
  "etf_kinds": {
-  "own": 12,
+  "own": 13,
   "index": 7,
-  "leverage": 7,
+  "leverage": 6,
   "inverse": 4
  },
  "status_counts": {
