@@ -1,5 +1,5 @@
 {
- "started": "2026-12-30T15:32:50.228130+00:00",
+ "started": "2026-12-31T15:42:48.886299+00:00",
  "pages": {
   "KOSPI": {
    "keys": [
@@ -86,11 +86,11 @@
      "stockMiniImageChart": "https://financial-vn.pstatic.net/chart/mobile/mini/krx/005930_interest.png",
      "itemLogoUrl": "https://ssl.pstatic.net/imgstock/fn/real/logo/stock/Stock005930.svg",
      "itemLogoPngUrl": "https://ssl.pstatic.net/imgstock/fn/real/logo/png/stock/Stock005930.png",
-     "closePriceRaw": "176500",
      "compareToPreviousClosePriceRaw": "-4600",
+     "accumulatedTradingValueRaw": "1930857000000",
      "marketValueRaw": "1031868174312000",
      "accumulatedTradingVolumeRaw": "10969439",
-     "accumulatedTradingValueRaw": "1930857000000"
+     "closePriceRaw": "176500"
     },
     {
      "stockType": "domestic",
@@ -164,11 +164,11 @@
      "stockMiniImageChart": "https://financial-vn.pstatic.net/chart/mobile/mini/krx/000660_interest.png",
      "itemLogoUrl": "https://ssl.pstatic.net/imgstock/fn/real/logo/stock/Stock000660.svg",
      "itemLogoPngUrl": "https://ssl.pstatic.net/imgstock/fn/real/logo/png/stock/Stock000660.png",
-     "closePriceRaw": "1129000",
      "compareToPreviousClosePriceRaw": "-28000",
+     "accumulatedTradingValueRaw": "1725462000000",
      "marketValueRaw": "797976175997000",
      "accumulatedTradingVolumeRaw": "1543521",
-     "accumulatedTradingValueRaw": "1725462000000"
+     "closePriceRaw": "1129000"
     }
    ]
   },
@@ -227,10 +227,10 @@
       "closePriceSendTime": "1630",
       "nameKor": "코스닥",
       "nameEng": "KOSDAQ",
-      "name": "KOSDAQ",
       "stockType": "domestic",
       "nationCode": "KOR",
-      "nationName": "대한민국"
+      "nationName": "대한민국",
+      "name": "KOSDAQ"
      },
      "endUrl": "https://m.stock.naver.com/domestic/stock/196170",
      "newPcUrl": "https://stock.naver.com/domestic/stock/196170",
@@ -305,10 +305,10 @@
       "closePriceSendTime": "1630",
       "nameKor": "코스닥",
       "nameEng": "KOSDAQ",
-      "name": "KOSDAQ",
       "stockType": "domestic",
       "nationCode": "KOR",
-      "nationName": "대한민국"
+      "nationName": "대한민국",
+      "name": "KOSDAQ"
      },
      "endUrl": "https://m.stock.naver.com/domestic/stock/247540",
      "newPcUrl": "https://stock.naver.com/domestic/stock/247540",
