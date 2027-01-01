@@ -1,5 +1,5 @@
 {
- "started": "2026-12-31T15:42:48.886299+00:00",
+ "started": "2027-01-01T16:01:37.438383+00:00",
  "pages": {
   "KOSPI": {
    "keys": [
@@ -56,10 +56,10 @@
       "closePriceSendTime": "1630",
       "nameKor": "코스피",
       "nameEng": "KOSPI",
+      "name": "KOSPI",
       "stockType": "domestic",
       "nationCode": "KOR",
-      "nationName": "대한민국",
-      "name": "KOSPI"
+      "nationName": "대한민국"
      },
      "endUrl": "https://m.stock.naver.com/domestic/stock/005930",
      "newPcUrl": "https://stock.naver.com/domestic/stock/005930",
@@ -87,10 +87,10 @@
      "itemLogoUrl": "https://ssl.pstatic.net/imgstock/fn/real/logo/stock/Stock005930.svg",
      "itemLogoPngUrl": "https://ssl.pstatic.net/imgstock/fn/real/logo/png/stock/Stock005930.png",
      "compareToPreviousClosePriceRaw": "-4600",
-     "accumulatedTradingValueRaw": "1930857000000",
+     "closePriceRaw": "176500",
      "marketValueRaw": "1031868174312000",
      "accumulatedTradingVolumeRaw": "10969439",
-     "closePriceRaw": "176500"
+     "accumulatedTradingValueRaw": "1930857000000"
     },
     {
      "stockType": "domestic",
@@ -134,10 +134,10 @@
       "closePriceSendTime": "1630",
       "nameKor": "코스피",
       "nameEng": "KOSPI",
+      "name": "KOSPI",
       "stockType": "domestic",
       "nationCode": "KOR",
-      "nationName": "대한민국",
-      "name": "KOSPI"
+      "nationName": "대한민국"
      },
      "endUrl": "https://m.stock.naver.com/domestic/stock/000660",
      "newPcUrl": "https://stock.naver.com/domestic/stock/000660",
@@ -165,10 +165,10 @@
      "itemLogoUrl": "https://ssl.pstatic.net/imgstock/fn/real/logo/stock/Stock000660.svg",
      "itemLogoPngUrl": "https://ssl.pstatic.net/imgstock/fn/real/logo/png/stock/Stock000660.png",
      "compareToPreviousClosePriceRaw": "-28000",
-     "accumulatedTradingValueRaw": "1725462000000",
+     "closePriceRaw": "1129000",
      "marketValueRaw": "797976175997000",
      "accumulatedTradingVolumeRaw": "1543521",
-     "closePriceRaw": "1129000"
+     "accumulatedTradingValueRaw": "1725462000000"
     }
    ]
   },
@@ -258,8 +258,8 @@
      "itemLogoUrl": "https://ssl.pstatic.net/imgstock/fn/real/logo/stock/Stock196170.svg",
      "itemLogoPngUrl": "https://ssl.pstatic.net/imgstock/fn/real/logo/png/stock/Stock196170.png",
      "compareToPreviousClosePriceRaw": "2600",
-     "accumulatedTradingValueRaw": "82844000000",
      "accumulatedTradingVolumeRaw": "436402",
+     "accumulatedTradingValueRaw": "82844000000",
      "marketValueRaw": "13320919869600",
      "closePriceRaw": "191200"
     },
@@ -336,8 +336,8 @@
      "itemLogoUrl": "https://ssl.pstatic.net/imgstock/fn/real/logo/stock/Stock247540.svg",
      "itemLogoPngUrl": "https://ssl.pstatic.net/imgstock/fn/real/logo/png/stock/Stock247540.png",
      "compareToPreviousClosePriceRaw": "9800",
-     "accumulatedTradingValueRaw": "106233000000",
      "accumulatedTradingVolumeRaw": "945107",
+     "accumulatedTradingValueRaw": "106233000000",
      "marketValueRaw": "12302928620800",
      "closePriceRaw": "114200"
     }
